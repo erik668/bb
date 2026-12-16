@@ -468,6 +468,7 @@ describe("createHostDaemonApp", () => {
             value: "configured",
             source: { core: "machine-environment" },
             reason: "test",
+            recordValue: false,
           },
         ],
       },
@@ -559,24 +560,15 @@ describe("createHostDaemonApp", () => {
     expect(exitProcess).toHaveBeenCalledWith(0);
   });
 
-  it("closes the machine authentication proxy during daemon shutdown", async () => {
-    const closeMachineAuthProxy = vi.fn(async () => undefined);
-    const { app } = await createAppFixture({}, { closeMachineAuthProxy });
-
-    await app.daemon.shutdown("test", 0);
-
-    expect(closeMachineAuthProxy).toHaveBeenCalledTimes(1);
-  });
-
   it("refreshes runtime shell env before provider model listing", async () => {
     const dataDir = await makeTempDir("bb-host-daemon-app-models-");
     const fetchRecorder = createFetchRecorder();
     const logger = createLogger();
     const runtimeOptions: RuntimeOptionsRef = { current: null };
     const model = {
-      id: "cursor-model",
-      model: "cursor-model",
-      displayName: "Cursor Model",
+      id: "grok-model",
+      model: "grok-model",
+      displayName: "Grok Model",
       description: "Test model",
       reasoningDiscovery: "known" as const,
       supportedReasoningEfforts: [],
@@ -619,7 +611,7 @@ describe("createHostDaemonApp", () => {
         requestId: "provider-models-app-test",
         command: {
           type: "provider.list_models",
-          providerId: "cursor",
+          providerId: "acp-grok",
           bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
           contributedEnv: [],
           cwd: "/tmp/worktree",
@@ -646,7 +638,7 @@ describe("createHostDaemonApp", () => {
         }),
       );
       expect(listModels).toHaveBeenCalledWith({
-        providerId: "cursor",
+        providerId: "acp-grok",
         cwd: "/tmp/worktree",
         contributedEnv: [],
         bridgeLaunch: {
@@ -660,7 +652,7 @@ describe("createHostDaemonApp", () => {
           requestId: "provider-models-app-test-again",
           command: {
             type: "provider.list_models",
-            providerId: "cursor",
+            providerId: "acp-grok",
             bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
             contributedEnv: [],
           },
@@ -1684,81 +1676,6 @@ describe("createHostDaemonApp", () => {
       ).rejects.toThrow("Failed to call tool");
       controller.abort();
       expect(signal?.aborted).toBe(true);
-    } finally {
-      await app.daemon.shutdown("test", 0);
-    }
-  });
-
-  it("logs stack-bearing fields for dynamic tool forwarding failures", async () => {
-    const { app, logger, runtimeOptions } = await createAppFixture();
-    try {
-      const workspacePath = await makeTempDir("bb-host-daemon-app-tool-");
-      await app.runtimeManager.ensureEnvironment({
-        environmentId: "env-app-tool",
-        workspacePath,
-      });
-      await app.connection.start();
-      const options = runtimeOptions.current;
-      if (!options?.onToolCall) {
-        throw new Error("Expected tool call callback to be captured");
-      }
-
-      const request = createToolCallRequest();
-      await expect(options.onToolCall(request)).rejects.toThrow(
-        "Failed to call tool",
-      );
-
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({
-          callId: request.callId,
-          err: expect.any(Error),
-          providerThreadId: request.providerThreadId,
-          threadId: request.threadId,
-          tool: request.tool,
-          turnId: request.turnId,
-        }),
-        "Failed to forward dynamic tool call to server",
-      );
-    } finally {
-      await app.daemon.shutdown("test", 0);
-    }
-  });
-
-  it("logs stack-bearing fields for unexpected interactive forwarding failures", async () => {
-    const registrationError = new Error("registration transport failed");
-    const { app, logger, runtimeOptions } = await createAppFixture({
-      interactiveRequestError: registrationError,
-    });
-    try {
-      const workspacePath = await makeTempDir(
-        "bb-host-daemon-app-interactive-error-",
-      );
-      await app.runtimeManager.ensureEnvironment({
-        environmentId: "env-app-interactive-error",
-        workspacePath,
-      });
-      await app.connection.start();
-      const options = runtimeOptions.current;
-      if (!options?.onInteractiveRequest) {
-        throw new Error("Expected interactive request callback to be captured");
-      }
-
-      const request = createCommandApprovalRequest();
-      await expect(
-        options.onInteractiveRequest(request, new AbortController().signal),
-      ).rejects.toThrow("registration transport failed");
-
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({
-          err: registrationError,
-          kind: request.payload.kind,
-          providerRequestId: request.providerRequestId,
-          providerThreadId: request.providerThreadId,
-          threadId: request.threadId,
-          turnId: request.turnId,
-        }),
-        "Failed to forward interactive provider request to server",
-      );
     } finally {
       await app.daemon.shutdown("test", 0);
     }

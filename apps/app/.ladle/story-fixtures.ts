@@ -127,12 +127,16 @@ const storyClaudeCodeProvider = makeStoryProvider(
   "Claude Code",
   "Brain",
 );
-const storyCursorProvider = makeStoryProvider("acp-cursor", "Cursor", "Zap");
+const storyGrokBuildProvider = makeStoryProvider(
+  "acp-grok",
+  "Grok Build",
+  "Zap",
+);
 export const STORY_CLAUDE_CODE_PROVIDER_ID = storyClaudeCodeProvider.id;
-export const STORY_CURSOR_PROVIDER_ID = storyCursorProvider.id;
+export const STORY_GROK_BUILD_PROVIDER_ID = storyGrokBuildProvider.id;
 
 export const STORY_PROVIDERS_BY_ID: ReadonlyMap<string, ProviderInfo> = new Map(
-  [storyCodexProvider, storyClaudeCodeProvider, storyCursorProvider].map(
+  [storyCodexProvider, storyClaudeCodeProvider, storyGrokBuildProvider].map(
     (provider) => [provider.id, provider],
   ),
 );
@@ -364,7 +368,7 @@ export const STORY_ENVIRONMENT_PROVIDERS: readonly SystemEnvironmentProvider[] =
     {
       machineProviderId: null,
       id: "personal-workspace",
-      displayName: "Personal workspace",
+      displayName: "Personal folder",
       description: "Create a personal directory without a project.",
       icon: "Folder",
       logoUrl: null,
@@ -570,7 +574,7 @@ export function makeProviderCliStatus(
       ? { displayName: "Codex", executableName: "codex" }
       : provider === "claude-code"
         ? { displayName: "Claude Code", executableName: "claude" }
-        : { displayName: "Cursor", executableName: "agent" };
+        : { displayName: "Grok Build", executableName: "grok" };
   return {
     displayName: identity.displayName,
     executableName: identity.executableName,

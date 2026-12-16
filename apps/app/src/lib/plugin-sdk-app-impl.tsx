@@ -2,6 +2,7 @@ import { useConversationOutline } from "@/lib/conversation-outline";
 import { lazyComponent } from "./lazy-component";
 import { useTimelineViewport } from "@/lib/timeline-viewport";
 import { applicationLinkApprovals } from "./application-url";
+import { appendQuoteToComposerDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import { matchesAppShortcutKey } from "@bb/domain";
 import { sliceUtf16Head } from "@bb/text-utils";
 import { searchPickerOptions } from "@bb/fuzzy-match";
@@ -18,12 +19,10 @@ import type {
   PluginSdkApp,
 } from "@get-bb/plugin-sdk";
 import { useSyncExternalStore } from "react";
-import { PluginBranchPicker } from "@/components/plugin/PluginBranchPicker";
 import {
   usePluginBranches,
   usePluginCheckoutState,
 } from "@/components/plugin/usePluginBranchPickerState";
-import { PluginNewThreadComposer } from "@/components/plugin/PluginNewThreadComposer";
 import { useComposerRendererApi } from "@/components/promptbox/ComposerBox";
 import {
   ComposerRoot,
@@ -37,7 +36,7 @@ import { VoiceInputButton } from "@/components/promptbox/VoiceInputButton";
 import { VoiceRecordingBar } from "@/components/promptbox/VoiceRecordingBar";
 import { FailedVoiceRecordings } from "@/components/promptbox/FailedVoiceRecordings";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
-import { ImageLightbox } from "@/components/ui/image-lightbox";
+import { WideBlock } from "@/components/ui/wide-block";
 import { ComposerMentionIcon } from "@/components/promptbox/mentions/PromptMentionIcon";
 import {
   describePromptMention,
@@ -49,10 +48,16 @@ import {
   ThreadTitle as ThreadTitleText,
   useThreadTitleDisplayText,
 } from "@/components/thread/ThreadTitleMentions";
-import { VoiceInputTextarea } from "@/components/promptbox/VoiceInputTextarea";
-import { PluginProviderModelPicker } from "@/components/plugin/PluginProviderModelPicker";
-import { PluginPermissionModePicker } from "@/components/plugin/PluginPermissionModePicker";
 import { LazyPluginThreadChat } from "@/components/plugin/LazyPluginThreadChat";
+import {
+  LazyImageLightbox,
+  LazyPluginBranchPicker,
+  LazyPluginFollowUpComposer,
+  LazyPluginNewThreadComposer,
+  LazyPluginPermissionModePicker,
+  LazyPluginProviderModelPicker,
+  LazyVoiceInputTextarea,
+} from "@/components/plugin/lazy-sdk-components";
 import { PluginThreadTitle } from "@/components/plugin/PluginThreadTitle";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { PluginUrlLink } from "@/components/plugin/PluginUrlLink";
@@ -73,7 +78,6 @@ import {
   useActiveComposer,
   useComposerView,
   useEnvironmentProviders,
-  useProviders,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -87,6 +91,7 @@ import {
   experimental_useFixedTabTarget,
   experimental_usePanelTabs,
 } from "./plugin-sdk-hooks";
+import { useProviders } from "./provider-directory-state";
 import { useAppNavigationHost } from "./app-navigation-host";
 import { useThreadRequests } from "./thread-requests";
 import {
@@ -108,11 +113,19 @@ import { useExperiment } from "./plugin-experiments";
 import {
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
+  experimental_threadDisplayTitle,
+  experimental_machineIconName,
+  experimental_matchFileName,
 } from "@get-bb/plugin-sdk";
 import { experimental_resolveThreadStatus } from "@get-bb/plugin-sdk/internal/thread-status";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "@get-bb/plugin-sdk/internal/mcp-elicitation";
 import {
   ThreadActionsContextMenu,
   ThreadActionsMenu,
@@ -203,13 +216,14 @@ export const pluginSdkAppImplementation = {
   experimental_matchesShortcutKey: matchesAppShortcutKey,
   experimental_sliceUtf16Head: sliceUtf16Head,
   experimental_searchPickerOptions: searchPickerOptions,
-  experimental_ImageLightbox: ImageLightbox,
+  experimental_ImageLightbox: LazyImageLightbox,
   experimental_PromptMentionIcon: ComposerMentionIcon,
   experimental_describePromptMention: describePromptMention,
   experimental_promptMentionClipboardAttributes:
     promptMentionClipboardAttributes,
   experimental_readPromptMentionClipboard: readPromptMentionClipboard,
   experimental_PluginIcon: PluginIcon,
+  experimental_WideBlock: WideBlock,
   experimental_ThreadTitleText: ThreadTitleText,
   useComposerView,
   useRealtime,
@@ -224,11 +238,12 @@ export const pluginSdkAppImplementation = {
   Markdown: LazyPluginMarkdown,
   experimental_FileLink: ExperimentalFileLink,
   UrlLink: PluginUrlLink,
-  experimental_NewThreadComposer: PluginNewThreadComposer,
-  experimental_VoiceInputTextarea: VoiceInputTextarea,
-  experimental_ProviderModelPicker: PluginProviderModelPicker,
-  experimental_PermissionModePicker: PluginPermissionModePicker,
-  experimental_BranchPicker: PluginBranchPicker,
+  experimental_NewThreadComposer: LazyPluginNewThreadComposer,
+  experimental_FollowUpComposer: LazyPluginFollowUpComposer,
+  experimental_VoiceInputTextarea: LazyVoiceInputTextarea,
+  experimental_ProviderModelPicker: LazyPluginProviderModelPicker,
+  experimental_PermissionModePicker: LazyPluginPermissionModePicker,
+  experimental_BranchPicker: LazyPluginBranchPicker,
   experimental_useBranches: usePluginBranches,
   experimental_useCheckoutState: usePluginCheckoutState,
   experimental_SourceCode: LazyPluginSourceCode,
@@ -257,12 +272,12 @@ export const pluginSdkAppImplementation = {
   experimental_ThreadActionsContextMenu: ThreadActionsContextMenu,
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
   experimental_useSidebarThreadSplit: useSidebarThreadSplit,
   experimental_useExperiment: useExperiment,
-  experimental_useThreadContextKind: useThreadContextKind,
   experimental_useThreadExtensionState: usePluginThreadExtensionState,
   experimental_useSidebarNavigation: useSidebarNavigation,
   experimental_useSidebarNavigationSplit: useSidebarNavigationSplit,
@@ -276,15 +291,22 @@ export const pluginSdkAppImplementation = {
   ThreadTitle: PluginThreadTitle,
   experimental_ThreadStatusGlyph: ThreadStatusGlyph,
   experimental_resolveThreadStatus,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
+  experimental_threadDisplayTitle,
+  experimental_machineIconName,
+  experimental_matchFileName,
   useEnvironmentProviders,
   useSdk,
   experimental_useProviders: useProviders,
   experimental_useCodeTheme: useCodeTheme,
   experimental_copyToClipboard: copyToClipboard,
+  experimental_appendQuoteToDraft: appendQuoteToComposerDraft,
   experimental_showErrorToast: showMutationErrorToast,
   experimental_saveFile: saveFile,
 } satisfies PluginSdkApp;
 
 export const retiredPluginSdkAppMembers = {
   experimental_useSidebarThreadPullRequest: useSidebarThreadPullRequest,
+  experimental_useThreadContextKind: useThreadContextKind,
 };

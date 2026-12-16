@@ -2,6 +2,7 @@ import {
   moveQueuedThreadMessageToFrontInTransaction,
   clearQueuedThreadMessageWaitingOn,
   createQueuedThreadMessageInTransaction,
+  getThread,
   requeueClaimedQueuedThreadMessages,
   type ClaimedQueuedThreadMessageRow,
   type DbConnection,
@@ -28,6 +29,7 @@ import {
 } from "../plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
+import { ensureThreadQueueIsWritable } from "./thread-send.js";
 
 type QueueWaitDeps = { db: DbQueryConnection; hub: DbNotifier };
 
@@ -73,6 +75,7 @@ export interface QueuedDispatchMessage {
    */
   origin: ThreadCreateOrigin | null;
   originPluginId: string | null;
+  senderUserId: string | null;
   requestedBy: StartedOnBehalfOf | null;
   payload: QueuedMessagePayload;
   /** Non-null only when core is queueing one of its own system notices. */
@@ -127,11 +130,17 @@ export function recordQueuedMessageWait(
   if (leadClaim === undefined) {
     const queued = deps.db.transaction(
       (tx) => {
+        const currentThread = getThread(tx, args.thread.id);
+        if (!currentThread) {
+          throw new ApiError(404, "thread_not_found", "Thread not found");
+        }
+        ensureThreadQueueIsWritable(currentThread);
         assertThreadHostAcceptsWork(tx, args.thread);
         const created = createQueuedThreadMessageInTransaction(tx, {
           threadId: args.thread.id,
           content: args.message.input,
           senderThreadId: args.message.senderThreadId,
+          senderUserId: args.message.senderUserId,
           origin: args.message.origin,
           originPluginId: args.message.originPluginId,
           requestedBy: args.message.requestedBy,

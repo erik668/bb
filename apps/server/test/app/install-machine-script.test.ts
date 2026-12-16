@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { createServer as createNetServer } from "node:net";
 import { delimiter, dirname, join } from "node:path";
 import { CLI_LAUNCHER_MARKER } from "@bb/config/cli-command";
+import { HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES } from "@bb/host-daemon-contract";
 import {
   createProcessLifeline,
   killProcessesReferencingPath,
@@ -47,6 +48,24 @@ function createFixture(): { binDir: string; dataDir: string; homeDir: string } {
     '#!/bin/sh\ncase "$1" in 1) exec /bin/sleep 0.1 ;; *) exec /bin/sleep "$@" ;; esac\n',
   );
   return { binDir, dataDir, homeDir };
+}
+
+async function assignFixtureDaemonPort(dataDir: string): Promise<string> {
+  const reservation = createNetServer();
+  await new Promise<void>((resolve, reject) => {
+    reservation.once("error", reject);
+    reservation.listen(0, "127.0.0.1", resolve);
+  });
+  const address = reservation.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("Expected a TCP port");
+  }
+  const port = String(address.port);
+  await new Promise<void>((resolve, reject) => {
+    reservation.close((error) => (error ? reject(error) : resolve()));
+  });
+  writeFileSync(join(dataDir, "host-daemon-port"), `${port}\n`);
+  return port;
 }
 
 function writeExecutable(path: string, contents: string): void {
@@ -188,6 +207,7 @@ const server = http.createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
+  fs.writeFileSync(path.join(dataDir, "served-status-port"), String(port));
   response.writeHead(200, { "content-type": "application/json" });
   response.end(JSON.stringify({ connected: true, hostId, serverUrl: statusServerUrl }));
 });
@@ -336,6 +356,21 @@ function writeUnreachableUserBus(fixture: Fixture, init: string): void {
   writeExecutable(join(fixture.binDir, "loginctl"), "#!/bin/sh\nexit 1\n");
 }
 
+function serviceSettingsAddedSinceFirstUnit(unit: string): string[] {
+  const lines = unit.split("\n").map((line) => line.trim());
+  const start = lines.indexOf("[Service]");
+  const end = lines.findIndex(
+    (line, index) => index > start && line.startsWith("["),
+  );
+  return lines
+    .slice(start + 1, end === -1 ? undefined : end)
+    .filter(
+      (line) =>
+        line !== "" &&
+        !/^(ExecStart|Environment|Restart|RestartSec)=/u.test(line),
+    );
+}
+
 afterEach(async () => {
   for (const directory of createdDirectories.splice(0)) {
     await killProcessesReferencingPath(directory);
@@ -401,20 +436,7 @@ exec '${process.execPath}' "$@"
       join(fixture.homeDir, ".bb-machines", "owned"),
     );
     writeJoinedState({ ...fixture, dataDir });
-    const reservation = createNetServer();
-    await new Promise<void>((resolve, reject) => {
-      reservation.once("error", reject);
-      reservation.listen(0, "127.0.0.1", resolve);
-    });
-    const address = reservation.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("Expected a TCP port");
-    }
-    const port = String(address.port);
-    await new Promise<void>((resolve, reject) => {
-      reservation.close((error) => (error ? reject(error) : resolve()));
-    });
-    writeFileSync(join(dataDir, "host-daemon-port"), `${port}\n`);
+    await assignFixtureDaemonPort(dataDir);
     const invocationPath = join(dataDir, "invocation");
     mkdirSync(join(dataDir, "npm", "bin"), { recursive: true });
     writeExecutable(
@@ -852,8 +874,9 @@ fs.writeFileSync(path.join(process.env.BB_DATA_DIR, "config.json"), JSON.stringi
     },
   );
 
-  it("uses bb-app from PATH and enrolls from the private bootstrap bundle", () => {
+  it("uses bb-app from PATH and enrolls from the private bootstrap bundle", async () => {
     const fixture = createFixture();
+    const port = await assignFixtureDaemonPort(fixture.dataDir);
     const invocationPath = join(fixture.dataDir, "invocation");
     writeCurlArtifactMock(fixture, 404);
     writeEnrollingBbApp(fixture, invocationPath);
@@ -862,10 +885,9 @@ fs.writeFileSync(path.join(process.env.BB_DATA_DIR, "config.json"), JSON.stringi
     });
 
     expect(result.status, result.stderr).toBe(0);
-    const selectedPort = readFileSync(
-      join(fixture.dataDir, "host-daemon-port"),
-      "utf8",
-    ).trim();
+    expect(
+      readFileSync(join(fixture.dataDir, "served-status-port"), "utf8"),
+    ).toBe(port);
     expect(
       JSON.parse(
         readFileSync(join(fixture.dataDir, "enrollment-argv"), "utf8"),
@@ -877,7 +899,7 @@ fs.writeFileSync(path.join(process.env.BB_DATA_DIR, "config.json"), JSON.stringi
       "--auto-update",
       "--supervise",
       "--host-daemon-port",
-      selectedPort,
+      port,
       "--server-url",
       "https://machine.getbb.app",
     ]);
@@ -1518,7 +1540,7 @@ fi
     ).toBe("start\nstart\n");
   });
 
-  it("replaces a legacy macOS launch agent even when its port differs", () => {
+  it("replaces a legacy macOS launch agent even when its port differs", async () => {
     const fixture = createFixture();
     writeJoinedState(fixture);
     writeServerInstallTools(fixture, 200);
@@ -1533,7 +1555,7 @@ fi
       serviceDir,
       "app.getbb.host-daemon.other-getbb-app.plist",
     );
-    writeFileSync(join(fixture.dataDir, "host-daemon-port"), "45123\n");
+    const port = await assignFixtureDaemonPort(fixture.dataDir);
     writeFileSync(
       unrelatedServiceFile,
       "<plist><dict><key>BB_DATA_DIR</key><string>/other/machine</string></dict></plist>\n",
@@ -1542,7 +1564,7 @@ fi
       legacyServiceFile,
       `<plist><dict>
 <key>Label</key><string>app.getbb.host-daemon.machine-getbb-app</string>
-<key>ProgramArguments</key><array><string>host-daemon</string><string>--host-daemon-port</string><string>45122</string></array>
+<key>ProgramArguments</key><array><string>host-daemon</string><string>--host-daemon-port</string><string>${Number(port) - 1}</string></array>
 <key>EnvironmentVariables</key><dict><key>BB_DATA_DIR</key><string>${fixture.dataDir}</string></dict>
 </dict></plist>
 `,
@@ -1553,7 +1575,7 @@ fi
 printf '%s\n' "$*" >>"${join(fixture.dataDir, "launchctl.log")}"
 if [ "$1" = print ]; then exit 1; fi
 if [ "$1" = bootstrap ]; then
-  BB_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/bb-app")}" host-daemon --host-daemon-port 45123 --server-url https://machine.getbb.app >/dev/null 2>&1 &
+  BB_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/bb-app")}" host-daemon --host-daemon-port "${port}" --server-url https://machine.getbb.app >/dev/null 2>&1 &
   echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
 fi
 `,
@@ -1562,6 +1584,9 @@ fi
     const result = runScript(BOOTSTRAP_ARGS, fixture);
 
     expect(result.status, result.stderr).toBe(0);
+    expect(
+      readFileSync(join(fixture.dataDir, "served-status-port"), "utf8"),
+    ).toBe(port);
     expect(existsSync(legacyServiceFile)).toBe(false);
     expect(existsSync(unrelatedServiceFile)).toBe(true);
     expect(
@@ -1708,8 +1733,9 @@ printf '%s\n' "$*" >>"${join(fixture.dataDir, "launchctl.log")}"
     expect(unit).toContain("Wants=network-online.target");
     expect(unit).toContain("Restart=always");
     expect(unit).toContain("RestartSec=2");
-    expect(unit).toContain("OOMPolicy=continue");
-    expect(unit).toContain("ManagedOOMPreference=avoid");
+    expect(serviceSettingsAddedSinceFirstUnit(unit)).toEqual(
+      HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES,
+    );
     expect(unit).toContain("WantedBy=default.target");
     expect(readFileSync(join(fixture.dataDir, "systemctl.log"), "utf8")).toBe(
       "--user show-environment\n--user daemon-reload\n--user enable bb-host-daemon-machine-getbb-app-host-test.service\n--user restart bb-host-daemon-machine-getbb-app-host-test.service\n",
@@ -1916,7 +1942,9 @@ fi
       expect(unit).toContain(
         `Environment="BB_APP_NPM_PREFIX=${realpathSync(fixture.dataDir)}/npm"`,
       );
-      expect(unit).toContain("ManagedOOMPreference=avoid");
+      expect(serviceSettingsAddedSinceFirstUnit(unit)).toEqual(
+        HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES,
+      );
       expect(unit).toContain(
         container ? "WantedBy=default.target" : "WantedBy=multi-user.target",
       );
@@ -1932,7 +1960,7 @@ fi
     },
   );
 
-  it("replaces a matching legacy systemd unit with exactly one host service", () => {
+  it("replaces a matching legacy systemd unit with exactly one host service", async () => {
     const fixture = createFixture();
     writeJoinedState(fixture);
     writeServerInstallTools(fixture, 200);
@@ -1943,11 +1971,11 @@ fi
       serviceDir,
       "bb-host-daemon-machine-getbb-app.service",
     );
-    writeFileSync(join(fixture.dataDir, "host-daemon-port"), "45123\n");
+    const port = await assignFixtureDaemonPort(fixture.dataDir);
     writeFileSync(
       legacyServiceFile,
       `[Service]
-ExecStart="node" "bb-app" host-daemon --auto-update --host-daemon-port "45123" --server-url "https://machine.getbb.app"
+ExecStart="node" "bb-app" host-daemon --auto-update --host-daemon-port "${port}" --server-url "https://machine.getbb.app"
 Environment="BB_DATA_DIR=${fixture.dataDir}"
 `,
     );
@@ -1956,7 +1984,7 @@ Environment="BB_DATA_DIR=${fixture.dataDir}"
       `#!/bin/sh
 printf '%s\n' "$*" >>"${join(fixture.dataDir, "systemctl.log")}"
 if [ "$*" = "--user restart bb-host-daemon-machine-getbb-app-host-test.service" ]; then
-  BB_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/bb-app")}" host-daemon --host-daemon-port 45123 --server-url https://machine.getbb.app >/dev/null 2>&1 &
+  BB_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/bb-app")}" host-daemon --host-daemon-port "${port}" --server-url https://machine.getbb.app >/dev/null 2>&1 &
   echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
 fi
 `,
@@ -1965,6 +1993,9 @@ fi
     const result = runScript(BOOTSTRAP_ARGS, fixture);
 
     expect(result.status, result.stderr).toBe(0);
+    expect(
+      readFileSync(join(fixture.dataDir, "served-status-port"), "utf8"),
+    ).toBe(port);
     expect(existsSync(legacyServiceFile)).toBe(false);
     expect(
       readdirSync(serviceDir).filter((file) => file.endsWith(".service")),

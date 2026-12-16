@@ -59,7 +59,7 @@ export function workspaceResolutionFailureFromError(
     message:
       error instanceof Error && error.message.trim().length > 0
         ? error.message
-        : "Unknown workspace resolution failure",
+        : "Unknown folder resolution failure",
     workspacePath,
   };
 }
@@ -67,6 +67,7 @@ export function workspaceResolutionFailureFromError(
 export interface GitProcessOptions {
   shellPath?: string;
   priority?: ExperimentalVcsProcessPriority;
+  signal?: AbortSignal;
 }
 
 export interface RunGitOptions extends GitProcessOptions {

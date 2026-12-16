@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
+import type { BridgeMcpServer } from "@get-bb/plugin-sdk/provider-bridge";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -87,6 +88,7 @@ import {
   codexRateLimitReadResponseSchema,
 } from "../schemas.js";
 import {
+  buildCodexMcpServersConfig,
   resolveCodexInstructionOverrides,
   toCodexDynamicTools,
   toCodexPermissionSettings,
@@ -390,6 +392,10 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv): {
   const poolBaseUrl = env[CODEX_POOL_BASE_URL_ENV];
   const poolToken = env[CODEX_POOL_AUTH_TOKEN_ENV];
   if (!poolBaseUrl || !poolToken) return { command: command ?? "codex", args };
+  const poolCatalogUrl = new URL(poolBaseUrl);
+  poolCatalogUrl.pathname = `${poolCatalogUrl.pathname.replace(/\/+$/u, "")}/models`;
+  poolCatalogUrl.search = "";
+  poolCatalogUrl.hash = "";
   return {
     command: command ?? "codex",
     args: [
@@ -400,6 +406,10 @@ export function resolveAppServerLaunch(env: NodeJS.ProcessEnv): {
       'model_providers.bb-account-pool.name="OpenAI"',
       "-c",
       `model_providers.bb-account-pool.base_url=${JSON.stringify(poolBaseUrl)}`,
+      "-c",
+      `model_providers.bb-account-pool.model_catalog_url=${JSON.stringify(poolCatalogUrl.href)}`,
+      "-c",
+      'model_providers.bb-account-pool.env_key="CODEX_POOL_AUTH_TOKEN"',
       "-c",
       'model_providers.bb-account-pool.wire_api="responses"',
       "-c",
@@ -416,6 +426,14 @@ function isCodexSpawnFailure(error: unknown): boolean {
   return error instanceof CodexAppServerExitedError && error.spawnFailed;
 }
 
+function isCodexTimeoutFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+  );
+}
+
 function describeCodexLaunchError(error: unknown): string {
   if (isCodexSpawnFailure(error)) {
     return MISSING_CODEX_CLI_GUIDANCE;
@@ -427,6 +445,7 @@ interface CodexSessionConstruction {
   cwd: string;
   instructionMode: "append" | "replace";
   dynamicTools: DynamicTool[] | undefined;
+  mcpServers: BridgeMcpServer[] | undefined;
 }
 
 interface ResponseOpenedTurn {
@@ -1334,6 +1353,7 @@ interface ConstructThreadSessionArgs {
   options: BridgeExecutionOptions;
   instructionMode: "append" | "replace";
   dynamicTools?: DynamicTool[];
+  mcpServers?: BridgeMcpServer[];
   request: CodexSessionConstructionRequest;
 }
 
@@ -1376,6 +1396,7 @@ async function constructThreadSession(
       cwd: args.cwd,
       instructionMode: args.instructionMode,
       dynamicTools: args.dynamicTools,
+      mcpServers: args.mcpServers,
     },
     constructionSignature: constructionSignature(
       args.cwd,
@@ -1481,7 +1502,13 @@ async function constructThreadSession(
       ...instructionOverrides,
       model: decoded.sessionOptions.model ?? undefined,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: preparedGitRoots.config ?? undefined,
+      config:
+        args.mcpServers !== undefined && args.mcpServers.length > 0
+          ? {
+              ...preparedGitRoots.config,
+              ...buildCodexMcpServersConfig(args.mcpServers),
+            }
+          : (preparedGitRoots.config ?? undefined),
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 
@@ -1705,6 +1732,9 @@ async function rebuildThreadSession(
       ...(session.construction.dynamicTools !== undefined
         ? { dynamicTools: session.construction.dynamicTools }
         : {}),
+      ...(session.construction.mcpServers !== undefined
+        ? { mcpServers: session.construction.mcpServers }
+        : {}),
       request:
         restore === "fork"
           ? { kind: "fork", sourceProviderThreadId: codexThreadId }
@@ -1786,6 +1816,7 @@ function handleInitialize(id: string | number): void {
       steerMode: "inject",
       skills: { configure: true, reconfigure: true },
       commands: { list: false },
+      mcpServers: { http: true },
     },
   };
   sendResult(id, result);
@@ -1811,7 +1842,9 @@ async function handleModelList(
       id,
       isCodexSpawnFailure(error)
         ? BRIDGE_JSON_RPC_ERRORS.MISSING_EXECUTABLE
-        : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+        : isCodexTimeoutFailure(error)
+          ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+          : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
       describeCodexLaunchError(error),
     );
   }
@@ -1828,7 +1861,9 @@ function sendConstructionError(
     id,
     resumable && recovery !== null
       ? BRIDGE_JSON_RPC_ERRORS.SESSION_NOT_RESTORABLE
-      : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+      : isCodexTimeoutFailure(error)
+        ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+        : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
     message,
     recovery === null ? undefined : { recovery },
   );
@@ -1847,6 +1882,9 @@ async function handleThreadConstruction(
       instructionMode: params.instructionMode,
       ...(params.dynamicTools !== undefined
         ? { dynamicTools: params.dynamicTools }
+        : {}),
+      ...(params.mcpServers !== undefined
+        ? { mcpServers: params.mcpServers }
         : {}),
       request,
     });
@@ -2813,7 +2851,13 @@ function rejectWithCodexError(id: string | number, error: unknown): void {
     sendError(id, BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, message, { recovery });
     return;
   }
-  sendError(id, BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, message);
+  sendError(
+    id,
+    isCodexTimeoutFailure(error)
+      ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+      : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+    message,
+  );
 }
 
 async function sendMaintenanceRequestWithRetries(

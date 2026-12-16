@@ -10,10 +10,14 @@ import {
 import type { ExperimentalMessageActionSurface } from "@get-bb/plugin-sdk";
 import { MessageActionSurfaceProvider } from "@/lib/message-action-surface";
 import { nanoid } from "nanoid";
-import { defaultAppSettings, type Environment } from "@bb/domain";
-import type { ThreadResponse, TimelineRow } from "@bb/server-contract";
+import type { Environment } from "@bb/domain";
+import type {
+  ThreadFailedTurn,
+  ThreadResponse,
+  TimelineRow,
+} from "@bb/server-contract";
+import { appendQuoteAndAttachmentsToDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import {
-  appendQuoteAndAttachmentsToDraft,
   arePromptDraftStatesEqual,
   isPromptDraftEmpty,
   promptInputToDraft,
@@ -22,16 +26,17 @@ import {
   type PromptMentionLinkResolver,
 } from "@bb/client-core";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { Button } from "@bb/shared-ui/button";
+import { Icon } from "@bb/shared-ui/icon";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import {
   isRunningThreadRuntimeDisplayStatus,
   ThreadTimelineSurface,
   type ThreadTimelineAddToChatHandler,
-  type ThreadTimelineConsumerMessageAction,
   type ThreadTimelineEditMessageHandler,
   type ThreadTimelineEditMessageTarget,
-  type ThreadTimelineForkMessageHandler,
   type ThreadTimelineInlineMessageEditor,
   type ThreadTimelineUnreadDividerPlacement,
   type TimelineTitleActionResolver,
@@ -41,10 +46,9 @@ import type { HostConnectionNotice } from "@/components/thread/timeline/ThreadTi
 import { ThreadTimelinePanelLoadingSkeleton } from "@/components/thread/timeline/ThreadChatLoading";
 import { PluginThreadRail } from "@/components/plugin/PluginThreadRail";
 import { collectConversationRows } from "@/lib/conversation-outline";
-import {
-  TimelineViewportProvider,
-  TimelineViewportScrollSource,
-} from "@/lib/timeline-viewport";
+import { TimelineViewportProvider } from "@/lib/timeline-viewport";
+import { useProviderActiveTurnDisplay } from "@/lib/provider-directory-state";
+import { TimelineViewportScrollSource } from "@/lib/timeline-viewport-scroll-source";
 import {
   ThreadContextCard,
   useThreadContextCardTranscriptCenteredMinWidth,
@@ -70,7 +74,7 @@ import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { getThreadLocationPath } from "@/lib/route-paths";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
-import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { useSteerActiveThreadOnEnter } from "@/hooks/useSteerActiveThreadOnEnter";
 import {
   useChildThreads,
   useThreadPendingInteractions,
@@ -81,6 +85,7 @@ import {
 } from "@/hooks/queries/child-thread-pending-interactions";
 import {
   useEditThreadMessage,
+  useRetryThreadTurn,
   useSendThreadMessage,
 } from "@/hooks/mutations/thread-runtime-mutations";
 import {
@@ -89,6 +94,7 @@ import {
   type ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
+import type { PluginMessageActionSlot } from "@/lib/plugin-slots";
 
 const THREAD_DETAIL_COMPOSER_ID = "thread-detail-follow-up-composer";
 const EMPTY_CHILD_THREAD_ITEMS: readonly ChildThreadPendingAttentionSource[] =
@@ -105,11 +111,10 @@ export type ThreadScreenPresentation =
   | { kind: "transcript"; layout: "contained" | "document" };
 
 export interface ThreadScreenTimelineHost {
-  consumerMessageActions: readonly ThreadTimelineConsumerMessageAction[];
+  instanceMessageActions: readonly PluginMessageActionSlot[];
   environmentHostName: string | null;
   leadingContent: ReactNode;
   messageActionSurface: ExperimentalMessageActionSurface;
-  onForkMessage: ThreadTimelineForkMessageHandler | null;
   onTitleAction: TimelineTitleActionResolver | null;
   unreadDividerAutoScroll: boolean;
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
@@ -514,6 +519,54 @@ function useComposerFocusRequestKey(
   return focusRequest === undefined ? nonce : `${nonce}:${focusRequest}`;
 }
 
+function FailedTurnNotice({
+  failedTurn,
+  threadId,
+}: {
+  failedTurn: ThreadFailedTurn;
+  threadId: string;
+}) {
+  const retry = useRetryThreadTurn();
+
+  return (
+    <PromptStackCard ariaLabel="Failed turn" className="mb-2 overflow-hidden">
+      <div
+        role="status"
+        className="flex min-h-8 items-center gap-1.5 py-1 pr-1 pl-3 text-xs"
+      >
+        <Icon
+          name="AlertTriangle"
+          className="size-3.5 shrink-0 text-warning-text"
+          aria-hidden="true"
+        />
+        <span className="shrink-0 font-medium text-foreground">
+          {failedTurn.inputAccepted ? "Turn failed" : "Not delivered"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          {failedTurn.inputAccepted
+            ? "The agent stopped before finishing this turn."
+            : "The agent never received this message."}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 px-2"
+          disabled={retry.isPending}
+          onClick={() =>
+            retry.mutate({
+              threadId,
+              turnRequestId: failedTurn.turnRequestId,
+            })
+          }
+        >
+          {failedTurn.inputAccepted ? "Continue" : "Resend"}
+        </Button>
+      </div>
+    </PromptStackCard>
+  );
+}
+
 export function ThreadScreen({
   composer,
   environment,
@@ -528,7 +581,7 @@ export function ThreadScreen({
     enabled: timelineEnabled,
     threadId: thread.id,
   });
-  const systemConfigQuery = useSystemConfig();
+  const activeTurnDisplay = useProviderActiveTurnDisplay(thread.providerId);
   const transcriptCenteredMinWidth =
     useThreadContextCardTranscriptCenteredMinWidth();
   const pendingInteractionsQuery = useThreadPendingInteractions(thread.id);
@@ -566,6 +619,10 @@ export function ThreadScreen({
     () => new Set(collectConversationRows(timelineRows).map((row) => row.id)),
     [timelineRows],
   );
+  const failedTurn =
+    thread.failedTurn !== null && !thread.failedTurn.retryQueued
+      ? thread.failedTurn
+      : null;
   const isThreadTimelinePending = timelineLoading && timelineRows.length === 0;
 
   const { handleEditSentMessage, inlineMessageEditor, sentMessageEdit } =
@@ -582,9 +639,7 @@ export function ThreadScreen({
       timelineRows,
     });
 
-  const steerActiveThreadOnEnter =
-    systemConfigQuery.data?.generalSettings.steerActiveThreadOnEnter ??
-    defaultAppSettings.steerActiveThreadOnEnter;
+  const steerActiveThreadOnEnter = useSteerActiveThreadOnEnter();
   const isPanelPresentation = presentation.kind !== "page";
   const selectionAddToChat = composer ? handleAddToChat : undefined;
   const surface = (
@@ -592,7 +647,7 @@ export function ThreadScreen({
       <MessageActionSurfaceProvider value={timelineHost.messageActionSurface}>
         <ThreadTimelineSurface
           activeThinking={timeline.activeThinking}
-          canSpawnChild={thread.canSpawnChild}
+          activeTurnDisplay={activeTurnDisplay}
           contextBoundarySeq={timeline.contextBoundarySeq}
           hasOlderTimelineRows={timeline.hasOlderTimelineRows}
           hostConnectionNotice={buildHostConnectionNotice(
@@ -612,13 +667,11 @@ export function ThreadScreen({
             isPanelPresentation ? "mx-2 mt-4 text-destructive" : undefined
           }
           leadingContent={timelineHost.leadingContent}
-          consumerMessageActions={timelineHost.consumerMessageActions}
-          onForkMessage={timelineHost.onForkMessage ?? undefined}
+          instanceMessageActions={timelineHost.instanceMessageActions}
           onEditMessage={handleEditSentMessage}
           inlineMessageEditor={inlineMessageEditor}
-          onMessageAddToChat={selectionAddToChat}
-          onSelectionAddToChat={selectionAddToChat}
           onLoadOlderRows={timeline.loadOlderTimelineRows}
+          onPinnedToLatestRows={timeline.releaseRowsAboveLatestWindow}
           onTitleAction={timelineHost.onTitleAction ?? undefined}
           projectId={projectId}
           resolveMentionLink={resolveMentionLink}
@@ -686,6 +739,20 @@ export function ThreadScreen({
     />
   ) : null;
 
+  const composerFooter =
+    promptArea !== null ? (
+      <>
+        {failedTurn !== null ? (
+          <FailedTurnNotice
+            key={failedTurn.turnRequestId}
+            failedTurn={failedTurn}
+            threadId={thread.id}
+          />
+        ) : null}
+        {promptArea}
+      </>
+    ) : null;
+
   switch (presentation.kind) {
     case "page":
       return (
@@ -706,7 +773,7 @@ export function ThreadScreen({
               scrollAreaClassName="scroll-pt-4"
               contentClassName="gap-2 pt-4"
               footerClassName="chat-prompt-box"
-              footer={promptArea}
+              footer={composerFooter}
               scrollOverlay={
                 <>
                   <ThreadContextCard />
@@ -729,7 +796,7 @@ export function ThreadScreen({
         <WithoutThreadContextCard>
           <ThreadScreenPanelShell
             presentation={presentation}
-            promptArea={promptArea}
+            promptArea={composerFooter}
             surface={surface}
             threadId={thread.id}
           />
@@ -763,11 +830,18 @@ function ThreadScreenPanelShell({
 }) {
   const { layout, measure, tone } = presentation;
   const surfaceClassName = tone === "sidebar" ? "bg-sidebar" : "bg-background";
-  const maxWidthClassName = measure === "page" ? "max-w-[760px]" : "max-w-none";
+  const pageWidthClassName = "max-w-[760px]";
   const footer = (
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={tone} />
-      <div className="px-4 pb-4 pt-2">{promptArea}</div>
+      <div
+        className={cn(
+          "px-4 pb-4 pt-2",
+          layout === "contained" && ["mx-auto w-full", pageWidthClassName],
+        )}
+      >
+        {promptArea}
+      </div>
     </div>
   );
   if (layout === "document") {
@@ -782,7 +856,7 @@ function ThreadScreenPanelShell({
           className={cn(
             "mx-auto flex w-full min-w-0 flex-col",
             measure === "page" ? "px-4 pb-3 pt-3" : "px-2 pb-3 pt-3",
-            maxWidthClassName,
+            measure === "page" ? pageWidthClassName : "max-w-none",
           )}
         >
           {surface}
@@ -800,10 +874,8 @@ function ThreadScreenPanelShell({
       <BottomAnchoredScrollBody
         key={threadId}
         scrollAreaClassName={cn(surfaceClassName, "scroll-pt-4")}
-        contentClassName={
-          measure === "page" ? "!pb-3 !pt-4" : "!px-2 !pb-3 !pt-4"
-        }
-        maxWidthClassName={maxWidthClassName}
+        contentClassName="!pb-3 !pt-4"
+        maxWidthClassName={pageWidthClassName}
         footer={footer}
         scrollAnchorThreadId={threadId}
       >

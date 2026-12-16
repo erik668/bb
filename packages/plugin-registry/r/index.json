@@ -10,6 +10,14 @@
       "type": "registry:ui"
     },
     {
+      "name": "activity-motion",
+      "type": "registry:ui"
+    },
+    {
+      "name": "activity-row",
+      "type": "registry:ui"
+    },
+    {
       "name": "activity-row-styles",
       "type": "registry:ui"
     },
@@ -182,6 +190,14 @@
       "type": "registry:ui"
     },
     {
+      "name": "mcp-elicitation-field",
+      "type": "registry:ui"
+    },
+    {
+      "name": "mcp-elicitation-form",
+      "type": "registry:ui"
+    },
+    {
       "name": "menu-item-hover",
       "type": "registry:ui"
     },
@@ -347,6 +363,10 @@
     },
     {
       "name": "separator",
+      "type": "registry:ui"
+    },
+    {
+      "name": "settings-choice-dropdown",
       "type": "registry:ui"
     },
     {

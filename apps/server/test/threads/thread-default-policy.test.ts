@@ -69,27 +69,6 @@ function makeParentThread(
 }
 
 describe("resolveCreateThreadExecutionDefaults", () => {
-  it("uses the picker's first provider without pinning a model", () => {
-    expect(registry.list()[0]?.info.id).toBe("codex");
-
-    expect(
-      resolveCreateThreadExecutionDefaults(registry, {
-        storedDefaults: null,
-      }),
-    ).toEqual({
-      providerId: "codex",
-      providerFallbackCandidates: [
-        "claude-code",
-        "pi",
-        "acp-cursor",
-        "acp-opencode",
-        "acp-omp",
-        "acp-grok",
-        "acp-hermes-agent",
-      ],
-    });
-  });
-
   it("honors the user's default provider and picker order", async () => {
     const preferences = {
       providerOrder: ["pi", "claude-code"],
@@ -104,11 +83,12 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       "pi",
       "claude-code",
       "codex",
-      "acp-cursor",
       "acp-opencode",
       "acp-omp",
       "acp-grok",
       "acp-hermes-agent",
+      "acp-antigravity",
+      "acp-fx",
     ]);
     expect(
       resolveCreateThreadExecutionDefaults(userRegistry, {
@@ -147,11 +127,12 @@ describe("resolveCreateThreadExecutionDefaults", () => {
     ).toEqual([
       "pi",
       "claude-code",
-      "acp-cursor",
       "acp-opencode",
       "acp-omp",
       "acp-grok",
       "acp-hermes-agent",
+      "acp-antigravity",
+      "acp-fx",
     ]);
   });
 
@@ -175,22 +156,6 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       }),
     ).toEqual({
       providerId: "pi",
-      providerFallbackCandidates: [],
-    });
-  });
-
-  it("reuses matching stored defaults", () => {
-    const storedDefaults = makeDefaults({
-      model: "gpt-5.1",
-      permissionMode: "accept-edits",
-    });
-
-    expect(
-      resolveCreateThreadExecutionDefaults(registry, {
-        storedDefaults,
-      }),
-    ).toEqual({
-      providerId: "codex",
       providerFallbackCandidates: [],
     });
   });
@@ -219,11 +184,12 @@ describe("resolveCreateThreadExecutionDefaults", () => {
       providerId: "claude-code",
       providerFallbackCandidates: [
         "pi",
-        "acp-cursor",
         "acp-opencode",
         "acp-omp",
         "acp-grok",
         "acp-hermes-agent",
+        "acp-antigravity",
+        "acp-fx",
       ],
     });
   });

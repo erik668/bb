@@ -161,10 +161,12 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
       readonly input: (options: { target: string }) => Record<string, unknown>;
       readonly output: (options: { target: string }) => Record<string, unknown>;
     };
-    readonly types?: {
-      readonly input: Input;
-      readonly output: Output;
-    };
+    readonly types?:
+      | {
+          readonly input: Input;
+          readonly output: Output;
+        }
+      | undefined;
   };
 }
 
@@ -176,7 +178,8 @@ export interface StandardSchemaV1Issue {
   readonly message: string;
   readonly path?:
     | PropertyKey
-    | readonly (PropertyKey | { readonly key: PropertyKey })[];
+    | readonly (PropertyKey | { readonly key: PropertyKey })[]
+    | undefined;
 }
 
 export type StandardSchemaV1InferInput<Schema extends StandardSchemaV1> =
@@ -289,9 +292,21 @@ export type ExperimentalPluginRpcCaller =
   | { readonly kind: "plugin"; readonly pluginId: string }
   | { readonly kind: "client" };
 
+/**
+ * The bb user an rpc call acts for: the person behind the signed-in device,
+ * the person who started the calling agent's thread, and otherwise this bb's
+ * owner. Plugins calling through `bb.sdk.plugins.callRpc` and bb's own calls
+ * act for the owner. A personal bb has one user, so `id` is the same on every
+ * call there.
+ */
+export interface ExperimentalPluginRpcUser {
+  readonly id: string;
+}
+
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  readonly experimental_user: ExperimentalPluginRpcUser;
   /**
    * Aborts when the caller stops waiting (its HTTP request disconnects) or
    * when this plugin instance is reloaded, disabled or removed. A disposing

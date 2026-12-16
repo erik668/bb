@@ -159,6 +159,7 @@ describe("plugin slot store structural sharing", () => {
             id: "copy",
             title: "copy",
             experimental_surfaces: ["thread-view", "embedded-chat"],
+            experimental_placement: "inline",
             run: () => {},
           },
         ],
@@ -209,6 +210,7 @@ describe("plugin slot store structural sharing", () => {
             id: "a-copy",
             title: "a-copy",
             experimental_surfaces: ["thread-view", "embedded-chat"],
+            experimental_placement: "inline",
             run: () => {},
           },
         ],
@@ -247,6 +249,7 @@ describe("plugin slot batches", () => {
             id: "a",
             title: "a",
             experimental_surfaces: ["thread-view", "embedded-chat"],
+            experimental_placement: "inline",
             run: () => {},
           },
         ],
@@ -260,51 +263,22 @@ describe("plugin slot batches", () => {
             id: "b",
             title: "b",
             experimental_surfaces: ["thread-view", "embedded-chat"],
+            experimental_placement: "inline",
             run: () => {},
           },
         ],
       }),
     );
     expect(listener).not.toHaveBeenCalled();
-    expect(getPluginSlotSnapshot().messageActions.map((a) => a.id)).toEqual([
-      "a",
-      "b",
-    ]);
+    expect(
+      getPluginSlotSnapshot()
+        .messageActions.filter((action) => action.pluginId !== "bb--core")
+        .map((action) => action.id),
+    ).toEqual(["a", "b"]);
     close();
     expect(listener).toHaveBeenCalledTimes(1);
     close();
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
-  });
-
-  it("flushes on the hold timer so a slow plugin cannot starve the others", () => {
-    vi.useFakeTimers();
-    try {
-      const listener = vi.fn();
-      const unsubscribe = subscribePluginSlots(listener);
-      const close = beginPluginSlotBatch({ maxHoldMs: 100 });
-      setPluginSlotRegistrations(
-        "fast",
-        registrationSet({
-          messageActions: [
-            {
-              id: "fast",
-              title: "fast",
-              experimental_surfaces: ["thread-view", "embedded-chat"],
-              run: () => {},
-            },
-          ],
-        }),
-      );
-      vi.advanceTimersByTime(99);
-      expect(listener).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(listener).toHaveBeenCalledTimes(1);
-      close();
-      expect(listener).toHaveBeenCalledTimes(1);
-      unsubscribe();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

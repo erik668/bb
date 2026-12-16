@@ -1,7 +1,9 @@
 import type { ChildProcess } from "node:child_process";
-import { createInterface, type Interface } from "node:readline";
+import { createInterface } from "node:readline";
 import {
+  BRIDGE_JSON_RPC_ERRORS,
   experimental_killPortableProcess,
+  experimental_readBoundedLines,
   experimental_recordProviderChildIo,
   experimental_serializeJsonRpcLine,
   experimental_spawnPortableProcess,
@@ -29,6 +31,15 @@ export interface CodexAppServerExitInfo {
   signal: NodeJS.Signals | null;
   stderrTail: string;
   spawnFailed: boolean;
+}
+
+export class CodexAppServerTimeoutError extends Error {
+  readonly code = BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT;
+
+  constructor(method: string, timeoutMs: number) {
+    super(`codex app-server did not answer ${method} within ${timeoutMs}ms`);
+    this.name = "CodexAppServerTimeoutError";
+  }
 }
 
 interface CreateCodexAppServerConnectionOptions {
@@ -145,7 +156,6 @@ export function createCodexAppServerConnection(
   let killStarted = false;
   let stdinFailure: CodexAppServerExitedError | null = null;
   let closeGraceTimer: NodeJS.Timeout | null = null;
-  let stdoutLines: Interface | null = null;
   let resolveExit!: () => void;
   const exitPromise = new Promise<void>((resolve) => {
     resolveExit = resolve;
@@ -235,7 +245,6 @@ export function createCodexAppServerConnection(
       clearTimeout(closeGraceTimer);
       closeGraceTimer = null;
     }
-    stdoutLines?.close();
     child.stdout?.destroy();
     child.stderr?.destroy();
     const stderrTail = stderrChunks.join("\n");
@@ -254,73 +263,82 @@ export function createCodexAppServerConnection(
     }
   }
 
+  function handleStdoutLine(line: string): void {
+    if (finalized) {
+      return;
+    }
+    const message = parseChildLine(line);
+    if (!message) {
+      return;
+    }
+
+    const id = message.id;
+    if (
+      (typeof id === "string" || typeof id === "number") &&
+      message.method === undefined
+    ) {
+      const numericId = typeof id === "number" ? id : Number(id);
+      const request = pending.get(numericId);
+      if (!request) {
+        return;
+      }
+      pending.delete(numericId);
+      if (request.timeout !== null) {
+        clearTimeout(request.timeout);
+      }
+      if (message.error) {
+        request.reject(
+          new CodexAppServerRpcError(
+            message.error.message ??
+              `codex app-server returned error code ${message.error.code ?? "unknown"}`,
+            message.error.code,
+            message.error.data,
+          ),
+        );
+      } else {
+        request.resolve(message.result);
+      }
+      return;
+    }
+
+    if (typeof message.method !== "string") {
+      return;
+    }
+
+    if (typeof id === "string" || typeof id === "number") {
+      let settled = false;
+      options.onRequest(message.method, message.params, {
+        requestId: id,
+        result(value) {
+          if (settled || finalized) return;
+          settled = true;
+          writeLine({ jsonrpc: "2.0", id, result: value ?? null });
+        },
+        error(code, errorMessage) {
+          if (settled || finalized) return;
+          settled = true;
+          writeLine({
+            jsonrpc: "2.0",
+            id,
+            error: { code, message: errorMessage },
+          });
+        },
+      });
+      return;
+    }
+
+    options.onNotification(message.method, message.params);
+  }
+
   if (child.stdout) {
-    stdoutLines = createInterface({ input: child.stdout, terminal: false });
-    stdoutLines.on("line", (line) => {
-      if (finalized) {
-        return;
-      }
-      const message = parseChildLine(line);
-      if (!message) {
-        return;
-      }
-
-      const id = message.id;
-      if (
-        (typeof id === "string" || typeof id === "number") &&
-        message.method === undefined
-      ) {
-        const numericId = typeof id === "number" ? id : Number(id);
-        const request = pending.get(numericId);
-        if (!request) {
-          return;
-        }
-        pending.delete(numericId);
-        if (request.timeout !== null) {
-          clearTimeout(request.timeout);
-        }
-        if (message.error) {
-          request.reject(
-            new CodexAppServerRpcError(
-              message.error.message ??
-                `codex app-server returned error code ${message.error.code ?? "unknown"}`,
-              message.error.code,
-              message.error.data,
-            ),
-          );
-        } else {
-          request.resolve(message.result);
-        }
-        return;
-      }
-
-      if (typeof message.method !== "string") {
-        return;
-      }
-
-      if (typeof id === "string" || typeof id === "number") {
-        let settled = false;
-        options.onRequest(message.method, message.params, {
-          requestId: id,
-          result(value) {
-            if (settled || finalized) return;
-            settled = true;
-            writeLine({ jsonrpc: "2.0", id, result: value ?? null });
-          },
-          error(code, errorMessage) {
-            if (settled || finalized) return;
-            settled = true;
-            writeLine({
-              jsonrpc: "2.0",
-              id,
-              error: { code, message: errorMessage },
-            });
-          },
-        });
-        return;
-      }
-
-      options.onNotification(message.method, message.params);
+    experimental_readBoundedLines({
+      input: child.stdout,
+      onLine: handleStdoutLine,
+      onOverflow(bytes) {
+        process.stderr.write(
+          `codex bridge: dropped a ${bytes}-byte stdout line\n`,
+        );
+      },
     });
   }
 
@@ -397,11 +415,7 @@ export function createCodexAppServerConnection(
         if (timeoutMs !== undefined) {
           entry.timeout = setTimeout(() => {
             pending.delete(id);
-            reject(
-              new Error(
-                `codex app-server did not answer ${method} within ${timeoutMs}ms`,
-              ),
-            );
+            reject(new CodexAppServerTimeoutError(method, timeoutMs));
           }, timeoutMs);
           entry.timeout.unref?.();
         }

@@ -1,7 +1,10 @@
 import type { AnyMessage, Stream } from "@agentclientprotocol/sdk";
-import { serializeJsonRpcLine } from "@bb/provider-bridge-protocol/bridge-kit";
-import { createInterface } from "node:readline";
+import {
+  readBoundedLines,
+  serializeJsonRpcLine,
+} from "@bb/provider-bridge-protocol/bridge-kit";
 import type { Readable, Writable } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { isJsonObject } from "../session/decode.js";
 
 export type AcpDiscardReason =
@@ -33,7 +36,6 @@ export function createAcpMessageStream(
   const outstandingRequestIds = new Set<JsonRpcId>();
 
   let closed = false;
-  let detach = () => {};
 
   function issuedRequestId(id: JsonRpcId): JsonRpcId | undefined {
     if (outstandingRequestIds.has(id)) {
@@ -48,9 +50,8 @@ export function createAcpMessageStream(
     return undefined;
   }
 
-  const readable = new ReadableStream<AnyMessage>({
+  const lines = new ReadableStream<string>({
     start(controller) {
-      const lines = createInterface({ input: options.input, terminal: false });
       const close = () => {
         if (closed) {
           return;
@@ -58,9 +59,39 @@ export function createAcpMessageStream(
         closed = true;
         controller.close();
       };
-      detach = () => lines.close();
-      lines.on("line", (line) => {
-        if (closed || line.trim() === "") {
+      readBoundedLines({
+        input: options.input,
+        onLine(line) {
+          if (closed) return;
+          controller.enqueue(line);
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+            options.input.pause();
+          }
+        },
+        onOverflow(bytes) {
+          process.stderr.write(
+            `acp bridge: dropped a ${bytes}-byte stdout line\n`,
+          );
+        },
+        ...(options.closeOnInputEnd ? { onClose: close } : {}),
+      });
+      if (options.closeOnInputEnd) {
+        options.input.on("error", close);
+      }
+    },
+    pull() {
+      options.input.resume();
+    },
+    cancel() {
+      closed = true;
+      options.input.resume();
+    },
+  });
+
+  const readable = lines.pipeThrough(
+    new TransformStream<string, AnyMessage>({
+      transform(line, controller) {
+        if (line.trim() === "") {
           return;
         }
         let parsed: unknown;
@@ -92,17 +123,10 @@ export function createAcpMessageStream(
           }
         }
         controller.enqueue(parsed as AnyMessage);
-      });
-      if (options.closeOnInputEnd) {
-        lines.on("close", close);
-        options.input.on("error", close);
-      }
-    },
-    cancel() {
-      closed = true;
-      detach();
-    },
-  });
+        if (typeof method !== "string") return nextTurn();
+      },
+    }),
+  );
 
   const writable = new WritableStream<AnyMessage>({
     write(message) {

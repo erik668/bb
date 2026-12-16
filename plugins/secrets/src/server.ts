@@ -1,8 +1,10 @@
 import {
   experimental_BbHttpError,
   experimental_resolveHostPath as resolveHostPath,
+  experimental_normalizeHostPath as normalizeHostPath,
   PluginCliError,
   cliCommand,
+  defineRpcContract,
   defineCli,
   type BbPluginApi,
   type PluginCliContext,
@@ -23,12 +25,34 @@ import {
   type DotenvReconcileResult,
 } from "./dotenv.js";
 
+export const secretsRpcContract = defineRpcContract({
+  request: {
+    input: z.strictObject({
+      threadId: z.string().min(1),
+      names: z.array(secretNameSchema).min(1),
+      host: z.string().min(1).optional(),
+      writeEnv: z.string().min(1),
+      cwd: z.string().min(1).optional(),
+      purpose: z.string().optional(),
+      describe: z.record(secretNameSchema, z.string().min(1)).optional(),
+    }),
+    output: z.strictObject({
+      path: z.string(),
+      names: z.array(z.string()),
+      added: z.number().int().nonnegative(),
+      updated: z.number().int().nonnegative(),
+      unchanged: z.number().int().nonnegative(),
+    }),
+  },
+});
+
 interface ParsedRequest {
   names: string[];
   purpose: string | null;
   descriptions: Map<string, string>;
   optionalNames: Set<string>;
   writeEnv: string;
+  host: string | undefined;
 }
 
 interface FileSnapshot {
@@ -165,6 +189,7 @@ function parseRequest(input: {
   describe: readonly string[];
   optional: readonly string[];
   writeEnv: string;
+  host: string | undefined;
 }): ParsedRequest {
   const names = input.names.map((name) =>
     parseSecretName(name, "Variable name"),
@@ -188,6 +213,7 @@ function parseRequest(input: {
     descriptions: parseDescriptions(input.describe, names),
     optionalNames: parseOptionalNames(input.optional, names),
     writeEnv,
+    host: input.host,
   };
 }
 
@@ -221,7 +247,7 @@ async function runRequest(
 ): Promise<PluginCliResult> {
   if (!ctx.threadId)
     cliError("bb secret request must run from a bb thread.", "missing_thread");
-  if (!ctx.cwd) {
+  if (!ctx.cwd && !parsed.host) {
     cliError(
       "bb secret request requires the invoking working directory.",
       "missing_cwd",
@@ -233,15 +259,40 @@ async function runRequest(
       include: "host",
     }),
   );
-  const host = thread.host;
-  if (!host?.id) cliError("The thread needs a live host.", "missing_host");
+  const threadHost = thread.host;
+  if (!threadHost?.id && !parsed.host)
+    cliError(
+      "This thread has no machine; pass --host <machine> and an absolute --write-env <path>.",
+      "missing_host",
+    );
+  if (
+    !threadHost?.id &&
+    parsed.host &&
+    normalizeHostPath(parsed.writeEnv) === null
+  )
+    cliError(
+      "A thread without a host requires an absolute --write-env path.",
+      "invalid_write_env",
+    );
+  const hosts = parsed.host
+    ? z
+        .array(z.object({ id: z.string(), name: z.string() }).passthrough())
+        .parse(await bb.sdk.hosts.list())
+    : [];
+  const selected = parsed.host
+    ? hosts.find((host) => host.id === parsed.host || host.name === parsed.host)
+    : undefined;
+  if (parsed.host && !selected)
+    cliError(`Unknown machine: ${parsed.host}.`, "unknown_host");
+  const hostId = selected?.id ?? threadHost?.id;
+  if (!hostId) cliError("No destination machine was selected.", "missing_host");
   const destinationPath = resolveHostPath({
-    rootPath: ctx.cwd,
+    rootPath: ctx.cwd ?? "",
     path: parsed.writeEnv,
   });
   if (destinationPath === null)
     cliError("Invalid host path for --write-env.", "invalid_write_env");
-  const fileArgs = { hostId: host.id, path: destinationPath };
+  const fileArgs = { hostId, path: destinationPath };
   let snapshot = await readSnapshot(bb, fileArgs);
   assertNoDuplicateAssignments(snapshot.content, parsed.names);
   const fields: SecretRequestField[] = parsed.names.map((name) => ({
@@ -260,6 +311,7 @@ async function runRequest(
         destination: {
           kind: "dotenv",
           path: destinationPath,
+          ...(selected ? { machine: selected.name } : {}),
         },
         fields,
       },
@@ -346,6 +398,33 @@ async function runRequest(
 }
 
 export default function plugin(bb: BbPluginApi) {
+  bb.rpc.register(secretsRpcContract, {
+    request: async (input, context) => {
+      const parsed = parseRequest({
+        names: input.names,
+        purpose: input.purpose,
+        describe: Object.entries(input.describe ?? {}).map(
+          ([name, description]) => `${name}=${description}`,
+        ),
+        writeEnv: input.writeEnv,
+        host: input.host,
+      });
+      const result = await runRequest(bb, parsed, {
+        threadId: input.threadId,
+        cwd: input.cwd,
+        signal: context.experimental_signal,
+      });
+      return z
+        .object({
+          path: z.string(),
+          names: z.array(z.string()),
+          added: z.number().int().nonnegative(),
+          updated: z.number().int().nonnegative(),
+          unchanged: z.number().int().nonnegative(),
+        })
+        .parse(JSON.parse(result.stdout ?? ""));
+    },
+  });
   const cli = defineCli({
     name: "secret",
     summary: "Securely request credentials and write them to a dotenv file.",
@@ -355,7 +434,7 @@ export default function plugin(bb: BbPluginApi) {
       request: cliCommand({
         summary: "Request one or more secrets in a secure user form.",
         description:
-          "Batch every currently known variable into one request. Relative --write-env paths resolve from the CLI working directory; absolute paths may point anywhere on the thread's host.",
+          "Batch every currently known variable into one request. For a thread without a host pass --host <machine> and an absolute --write-env path. Host threads retain their current default.",
         positionals: [
           {
             name: "name",
@@ -366,6 +445,13 @@ export default function plugin(bb: BbPluginApi) {
           },
         ],
         options: {
+          host: {
+            type: "string",
+            placeholder: "MACHINE",
+            aliases: ["machine"],
+            description:
+              "Destination machine name or ID (required for a thread without a host)",
+          },
           "write-env": {
             type: "string",
             required: true,
@@ -409,6 +495,7 @@ export default function plugin(bb: BbPluginApi) {
             describe: input.options.describe,
             optional: input.options.optional,
             writeEnv: input.options["write-env"],
+            host: input.options.host,
           });
           return runRequest(bb, parsed, ctx);
         },

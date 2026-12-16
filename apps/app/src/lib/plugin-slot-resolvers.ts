@@ -1,14 +1,18 @@
-import type {
-  ComposerCustomization,
-  ComposerPlusMenuItem,
-  PluginComposerScope,
+import {
+  experimental_matchFileName,
+  type ComposerCustomization,
+  type ComposerPlusMenuItem,
+  type PluginComposerScope,
 } from "@get-bb/plugin-sdk";
 import {
   AUTOMATIC_REPLACEMENT_PROVIDER,
+  BUILT_IN_REPLACEMENT_PROVIDER,
   NO_AUTOMATIC_RULE,
   REPLACEMENT_RULE,
+  replacementProviderKey,
   resolveExclusive,
   type ExclusiveBootState,
+  type ReplacementProviderIdentity,
 } from "./plugin-replacement-preference";
 import type {
   PluginCodeFenceRendererSlot,
@@ -310,22 +314,34 @@ export function resolveMessageDirectiveRegistry(
 
 export type ResolvedCodeFenceRenderer =
   | { status: "ok"; slot: PluginCodeFenceRendererSlot }
+  | { status: "loading" }
+  | { status: "waiting"; plugin: ReplacementProviderIdentity }
   | { status: "builtin" };
 
 export function resolveCodeFenceRendererRegistry(
   registrations: readonly PluginCodeFenceRendererSlot[],
   picks: Readonly<Record<string, string>>,
   boot: ExclusiveBootState,
+  remembered: Readonly<Record<string, ReplacementProviderIdentity>>,
 ): ReadonlyMap<string, ResolvedCodeFenceRenderer> {
-  const resolved = new Map<string, ResolvedCodeFenceRenderer>();
-  for (const [language, claimants] of groupClaimants(
+  const claimantsByLanguage = groupClaimants(
     registrations,
     (registration) => registration.languages,
-  )) {
+  );
+  for (const language of Object.keys(remembered)) {
+    if (!claimantsByLanguage.has(language)) {
+      claimantsByLanguage.set(language, []);
+    }
+  }
+  const resolved = new Map<string, ResolvedCodeFenceRenderer>();
+  for (const [language, claimants] of claimantsByLanguage) {
+    const pick = picks[language] ?? AUTOMATIC_REPLACEMENT_PROVIDER;
+    const awaited = remembered[language];
     const renderer = resolveExclusive({
       claimants,
-      pick: picks[language] ?? AUTOMATIC_REPLACEMENT_PROVIDER,
-      rememberedAutomatic: null,
+      pick,
+      rememberedAutomatic:
+        awaited === undefined ? null : replacementProviderKey(awaited),
       rule: REPLACEMENT_RULE,
       ...boot,
     });
@@ -333,7 +349,11 @@ export function resolveCodeFenceRendererRegistry(
       language,
       renderer.kind === "plugin"
         ? { status: "ok", slot: renderer.registration }
-        : { status: "builtin" },
+        : renderer.kind === "loading"
+          ? { status: "loading" }
+          : awaited !== undefined && pick !== BUILT_IN_REPLACEMENT_PROVIDER
+            ? { status: "waiting", plugin: awaited }
+            : { status: "builtin" },
     );
   }
   return resolved;
@@ -364,16 +384,52 @@ export type FileOpenerOverride =
 
 export type FileOpenerPreferenceMap = Readonly<Record<string, string>>;
 
-export function getFileExtension(path: string): string | null {
-  const name = path.split("/").at(-1) ?? path;
+export interface FileOpenerPicks {
+  byExtension: FileOpenerPreferenceMap;
+  byFilename: FileOpenerPreferenceMap;
+}
+
+interface FileOpenerClaims {
+  readonly extensions: readonly string[];
+  readonly filenames: readonly string[];
+}
+
+export interface FileOpenerClaim<Opener> {
+  by: keyof FileOpenerPicks;
+  key: string;
+  claimants: Opener[];
+}
+
+export function getFileOpenerClaim<Opener extends FileOpenerClaims>(
+  openers: readonly Opener[],
+  path: string,
+): FileOpenerClaim<Opener> | null {
+  const matched = experimental_matchFileName(
+    path,
+    openers.flatMap((opener) => opener.filenames),
+  );
+  if (matched !== null) {
+    return {
+      by: "byFilename",
+      key: matched,
+      claimants: openers.filter((opener) => opener.filenames.includes(matched)),
+    };
+  }
+  const name = (path.split(/[\\/]/).at(-1) ?? path).toLowerCase();
   const dotIndex = name.lastIndexOf(".");
   if (dotIndex <= 0 || dotIndex === name.length - 1) return null;
-  return name.slice(dotIndex + 1).toLowerCase();
+  const extension = name.slice(dotIndex + 1);
+  const byExtension = openers.filter((opener) =>
+    opener.extensions.includes(extension),
+  );
+  return byExtension.length > 0
+    ? { by: "byExtension", key: extension, claimants: byExtension }
+    : null;
 }
 
 export function resolveFileOpenerReplacement(args: {
   registrations: readonly PluginFileOpenerSlot[];
-  picks: FileOpenerPreferenceMap;
+  picks: FileOpenerPicks;
   path: string;
   override?: FileOpenerOverride;
   boot: ExclusiveBootState;
@@ -389,13 +445,11 @@ export function resolveFileOpenerReplacement(args: {
     );
   }
 
-  const extension = getFileExtension(args.path);
-  if (extension === null) return OWNER_REPLACEMENT;
+  const claim = getFileOpenerClaim(args.registrations, args.path);
+  if (claim === null) return OWNER_REPLACEMENT;
   const resolved = resolveExclusive({
-    claimants: args.registrations.filter((candidate) =>
-      candidate.extensions.includes(extension),
-    ),
-    pick: args.picks[extension] ?? AUTOMATIC_REPLACEMENT_PROVIDER,
+    claimants: claim.claimants,
+    pick: args.picks[claim.by][claim.key] ?? AUTOMATIC_REPLACEMENT_PROVIDER,
     rememberedAutomatic: null,
     rule: REPLACEMENT_RULE,
     ...args.boot,

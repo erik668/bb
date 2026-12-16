@@ -47,6 +47,7 @@ import {
 import { appendThreadProvisioningEvent } from "./thread-events.js";
 import { threadTitleSettled } from "./thread-metadata-inference.js";
 import { once } from "../lib/once.js";
+import { teardownNeedsRecovery } from "../lib/persisted-retry.js";
 import { locateEnvironment } from "../environments/environment-creation.js";
 import {
   assertEnvironmentPathAvailable,
@@ -461,7 +462,8 @@ function reuseEnvironmentPlacement(
 }
 
 function refusePluginHeldEnvironment(environment: EnvironmentRow): void {
-  if (environment.heldBy === null || environment.heldBy === "user") return;
+  if (environment.heldBy === null || !environment.heldBy.startsWith("plugin:"))
+    return;
   throw new ApiError(
     409,
     "environment_held",
@@ -550,7 +552,7 @@ export async function resolveThreadEnvironmentPlacement(
       }
       if (resolvedEnvironment.unmanagedPath === null) {
         throw new Error(
-          "Validated unmanaged host request is missing a workspace path",
+          "Validated unmanaged host request is missing a folder path",
         );
       }
       const dataDir = (
@@ -1176,6 +1178,11 @@ export function prepareProviderEnvironment(
         "The environment provider belongs to a different plugin or has no recorded owner.",
     };
   }
+  if (previous !== null && teardownNeedsRecovery(previous))
+    return {
+      action: "reject",
+      message: `Environment ${previous.id}: ${previous.teardownMessage ?? "Cleanup needs recovery before this folder can be prepared."}`,
+    };
   if (
     previous?.teardownStatus === "running" ||
     previous?.teardownStatus === "failed"

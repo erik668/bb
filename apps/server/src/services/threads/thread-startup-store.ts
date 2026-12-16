@@ -3,7 +3,7 @@ import {
   createThreadProvisioningId,
   getThreadStartupContext,
   getThreadStatus,
-  setStartingThreadProvisioningStartupContext,
+  setProvisioningThreadStartupContext,
   type DbConnection,
   type DbTransaction,
 } from "@bb/db";
@@ -14,6 +14,7 @@ import {
   resolvedThreadExecutionOptionsSchema,
   clientTurnRequestIdSchema,
   threadTurnInitiatorSchema,
+  type ThreadStatus,
 } from "@bb/domain";
 
 const reuseIntentSchema = z.object({
@@ -147,6 +148,19 @@ export function getThreadProvisionContext(
     : null;
 }
 
+export function getThreadProvisionContextFromRow(thread: {
+  status: ThreadStatus;
+  startupContext: string | null;
+}): ThreadProvisionContext | null {
+  return thread.status === "starting" || thread.status === "stopping"
+    ? parseThreadStartupContextOfKind(
+        thread.startupContext,
+        "provisioning",
+        persistedThreadProvisionContextSchema,
+      )
+    : null;
+}
+
 export function listThreadProvisionSchedules() {
   return [...providerSchedules].map(([threadId, schedule]) => ({
     threadId,
@@ -161,7 +175,7 @@ function persistThreadProvisionContext(
   replace: boolean,
 ): boolean {
   const persisted = persistedThreadProvisionContextSchema.parse(context);
-  return setStartingThreadProvisioningStartupContext(db, {
+  return setProvisioningThreadStartupContext(db, {
     provisioningId: context.state.provisioningId,
     replace,
     startupContext: JSON.stringify({ kind: "provisioning", ...persisted }),
@@ -176,6 +190,14 @@ export function readThreadStartupContextOfKind<T>(
   schema: z.ZodType<T>,
 ): T | null {
   const stored = getThreadStartupContext(db, threadId);
+  return parseThreadStartupContextOfKind(stored, kind, schema);
+}
+
+function parseThreadStartupContextOfKind<T>(
+  stored: string | null,
+  kind: "pending" | "provisioning" | "dispatched",
+  schema: z.ZodType<T>,
+): T | null {
   if (stored === null) return null;
   const value: unknown = JSON.parse(stored);
   const header = z

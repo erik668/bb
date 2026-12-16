@@ -18,7 +18,13 @@ export {
   type LegacyThreadHeaderActionRegistration,
   type LegacyNavPanelRegistration,
   type CollectedSidebarNavigationRegistration,
+  type CollectedFileOpenerRegistration,
   type CollectedThreadContextCardSectionRegistration,
+  type CollectedThreadContextItemBanner,
+  type CollectedThreadContextItemCard,
+  type CollectedThreadContextItemRegistration,
+  collectMessageActionRegistration,
+  collectThreadChatMessageAction,
   collectPluginAppRegistrations,
 } from "./plugin-app-registration-collector.js";
 export {

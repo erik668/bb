@@ -2,12 +2,13 @@ import { useState } from "react";
 import {
   definePluginApp,
   experimental_lazy,
-  experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
 } from "@get-bb/plugin-sdk/app";
 import { GIT_DIFF_TAB_ID } from "./contract.js";
 import { GitChangesContextCardRow } from "./ui/context-card/GitChangesContextCardRow.js";
+import { WorktreesContextCardSection } from "./ui/context-card/WorktreesContextCardSection.js";
+import { WorktreesInfoSection } from "./ui/info/WorktreesInfoSection.js";
 import { useDiffTabVisible } from "./ui/diff/diff-tab-visible.js";
 import { gitDiffTabTarget } from "./ui/diff-tab-target.js";
 import {
@@ -102,21 +103,31 @@ export default definePluginApp((app) => {
     order: 20,
     component: UncommittedChangesInfoSection,
   });
-  app.slots.experimental_threadContextSegment({
+  app.slots.experimental_threadInfoSection({
+    id: "worktrees",
+    group: experimental_THREAD_INFO_SECTION_GROUPS.related,
+    order: 30,
+    component: WorktreesInfoSection,
+  });
+  app.slots.experimental_threadContextItem({
+    id: "worktrees",
+    title: "Worktrees",
+    group: experimental_THREAD_INFO_SECTION_GROUPS.related,
+    order: 20,
+    card: { section: WorktreesContextCardSection },
+  });
+  app.slots.experimental_threadContextItem({
     id: "changed-files",
     title: "Changed files",
-    group: experimental_THREAD_CONTEXT_SEGMENT_GROUPS.git,
-    order: 10,
-    summary: changedFilesSegmentPart("summary"),
-    action: changedFilesSegmentPart("action"),
-    details: changedFilesSegmentPart("details"),
-    useVisible: useChangedFilesSegmentVisible,
-  });
-  app.slots.experimental_threadContextCardRow({
-    id: "changes",
     group: experimental_THREAD_INFO_ROW_GROUPS.git,
     order: 10,
-    component: GitChangesContextCardRow,
+    banner: {
+      summary: changedFilesSegmentPart("summary"),
+      action: changedFilesSegmentPart("action"),
+      details: changedFilesSegmentPart("details"),
+      useVisible: useChangedFilesSegmentVisible,
+    },
+    card: { row: GitChangesContextCardRow },
   });
   app.slots.experimental_threadAction(commitThreadAction);
   app.slots.experimental_appOverlay({

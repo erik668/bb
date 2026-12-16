@@ -1,8 +1,8 @@
 export { definePluginApp } from "@/lib/plugin-app-definition";
 export { lazyComponent as experimental_lazy } from "@/lib/lazy-component";
 export { copyToClipboard as experimental_copyToClipboard } from "@/lib/clipboard";
+export { appendQuoteToComposerDraft as experimental_appendQuoteToDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 export { showMutationErrorToast as experimental_showErrorToast } from "@/lib/mutation-errors";
-export { useThreadContextKind as experimental_useThreadContextKind } from "@/components/plugin/thread-context-card-pane";
 export {
   ThreadTitle as experimental_ThreadTitleText,
   useThreadTitleDisplayText as experimental_useThreadTitleDisplayText,
@@ -17,10 +17,12 @@ export { ComposerMentionIcon as experimental_PromptMentionIcon } from "@/compone
 export { describePromptMention as experimental_describePromptMention } from "@/components/promptbox/mentions/prompt-mention-pill";
 export { ThreadInfo as experimental_ThreadInfo } from "@/components/secondary-panel/info/ThreadInfo";
 export { experimental_resolveThreadStatus } from "@get-bb/plugin-sdk/internal/thread-status";
+export { experimental_machineIconName } from "@get-bb/plugin-sdk";
 export { InfoList as experimental_InfoList } from "@/components/secondary-panel/info/info-list";
 export { SurfaceInfoSection as experimental_InfoSection } from "@/components/plugin/ThreadContextCardSection";
 export { PluginUrlLink as UrlLink } from "@/components/plugin/PluginUrlLink";
 export { ThreadStatusGlyph as experimental_ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
+export { ThreadContextCardRow as experimental_ThreadContextCardRow } from "@/components/plugin/ThreadContextCardRow";
 export { DetailRow as experimental_DetailRow } from "@/components/ui/detail-card";
 export { useSdk } from "@/lib/plugin-navigation-hooks";
 export {
@@ -35,6 +37,7 @@ export {
   experimental_useAppPanel,
   experimental_usePanelTabs,
 } from "@/lib/plugin-sdk-hooks";
+export { useProviders as experimental_useProviders } from "@/lib/provider-directory-state";
 export { useSidebarThreadActions as experimental_useSidebarThreadActions } from "@/lib/plugin-sidebar-hooks";
 export { ProviderIcon as experimental_ProviderIcon } from "@/components/plugin/ProviderIcon";
 export { useThreadStorageFilesState as experimental_useThreadStorageFiles } from "@/lib/thread-storage-files-state";
