@@ -11,7 +11,7 @@ provider plugin is in the bb-plugin-authoring skill
 wire grammar is [provider-bridge-protocol.md](provider-bridge-protocol.md).
 
 A "provider" is a coding agent BB can run a thread on (Claude Code, Codex, Pi,
-ACP agents such as Cursor or Amp). The design goal is that **everything a
+ACP agents such as Grok Build or Amp). The design goal is that **everything a
 provider touches is owned by its plugin** — translating the agent's native
 output into BB's data model, projecting that data onto the timeline, and how
 its tools are represented — with the smallest possible provider-agnostic core.
@@ -41,7 +41,7 @@ timeline projection (core)  ─►  renderers (core + optional plugin web render
 ## 1. Registration (plugin server code)
 
 A plugin registers one or more providers through `bb.providers.register`. One
-plugin may own several providers (the ACP plugin owns Cursor and the
+plugin may own several providers (the ACP plugin owns Grok Build and the
 user-configured agents); user-configured instances are rows in the plugin's
 own settings that produce registrations at runtime.
 
@@ -125,7 +125,7 @@ or when a probe fails transiently; a non-empty list has exactly one
 `models.scope` across daemon reconnects and server restarts, serves it
 immediately, and refreshes it in the background once it is 10 minutes old.
 `"host"` scope means the bridge answers from account or agent state and
-ignores the workspace path, so bb probes once per machine. A stored answer is
+ignores the folder path, so bb probes once per machine. A stored answer is
 discarded when the bridge fingerprint changes (plugin bundle digest, bridge
 options, env passthrough, contributed provider environment). A list that depends on login state, CLI version, or
 environment values is corrected only by the next refresh.
@@ -175,16 +175,16 @@ Still experimental on the declaration (see api_to_audit.md):
   `{ path, recursive?, ancestors?, namePrefix?, skipIfManifest? }`:
   `recursive` scans nested skill
   directories, `ancestors` (project roots only) also scans the same relative
-  directory in every ancestor of the workspace up to the repository root,
+  directory in every ancestor of the thread's folder up to the repository root,
   `namePrefix` is prepended to every name under the root, and `skipIfManifest`
   names the marker file whose presence makes bb skip a directory as a vendor
   plugin rather than a skill. A symlink out of a project root is followed
-  within the workspace for a plain root and within the repository root for a
+  within the folder for a plain root and within the repository root for a
   root that walks ancestors or that the plugin resolved. Declared roots are
-  relative to the host home (`user`) or the workspace (`project`) only.
+  relative to the host home (`user`) or the thread's folder (`project`) only.
 - `experimental_resolvesNativeRoots` — the plugin's `bb.host` entry answers
   `resolveNativeRoots({ providerId, cwd })` with the roots only that host
-  and workspace know: a moved config directory, installed vendor plugins,
+  and folder know: a moved config directory, installed vendor plugins,
   config-file entries. A host-absolute directory is always the resolver's
   answer. An answer lists each path once per side, and the
   `@get-bb/plugin-sdk/host` vendor-plugin readers keep the first root per path
@@ -255,6 +255,7 @@ semantics in [provider-bridge-protocol.md](provider-bridge-protocol.md),
   approvalEnforcedBy: "runtime" | "provider",
   steerMode: "inject" | "queue", // declared and recorded; nothing acts on it yet
   skills: { configure: boolean, reconfigure?: boolean }, // handles skills/configure; reconfigure: a repeat applies to open sessions
+  mcpServers: { http: boolean }, // takes plugin-contributed HTTP MCP servers on thread/{start,resume,fork}
 }
 ```
 

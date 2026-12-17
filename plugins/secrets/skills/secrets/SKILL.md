@@ -19,11 +19,24 @@ bb secret request OPENAI_API_KEY RESEND_API_KEY \
 
 Mark a variable `--optional NAME` when the work can proceed without it, such as an optional integration or a value with a usable default. The user may leave optional fields blank; blank variables are not written, and the result lists them under `skipped`. Keep every variable the task cannot run without required.
 
+For a bb harness thread (no execution environment), name the destination machine and
+an absolute path on that machine. Run the CLI through `bash` on an enrolled machine;
+the machine running the CLI is _not_ automatically the destination:
+
+```bash
+bb secret request OPENAI_API_KEY --host bee \
+  --purpose "Configure application credentials" \
+  --describe OPENAI_API_KEY "OpenAI API key used by the server" \
+  --write-env /home/sawyer/my-app/.env.local
+```
+
 Always provide the exact `--write-env` destination, a concise purpose, and one short plain-language description per variable. Relative destinations resolve from the CLI working directory; absolute destinations may point anywhere on the thread's host. Never place secret values in argv, prompts, comments, logs, or follow-up messages.
+
+SDK callers can use `plugins.callRpc({ pluginId: "secrets", method: "request", input: { threadId, names: ["OPENAI_API_KEY"], host: "bee", writeEnv: "/absolute/path/.env.local" }, outputSchema })`; the RPC takes the same secure form path and returns only metadata.
 
 The command blocks until the user submits or cancels the form. Secret values
 never appear in command arguments, model-visible output, or persisted
 interaction data. After success, trust the command's path, variable names, and
 added/updated/unchanged counts. Never verify by running `cat`, `sed`, `env`, or another command that would reveal the completed file.
 
-If the command reports duplicate dotenv assignments, fix the file structure without reading values and rerun the request. If it reports repeated write conflicts, rerun the same request; do not ask the user to paste values. Under the workspace sandbox (Accept Edits / Approve for me), Claude's macOS sandbox permits the loopback access plugin CLI commands need; Linux and other provider sandboxes may still require escalation approval.
+If the command reports duplicate dotenv assignments, fix the file structure without reading values and rerun the request. If it reports repeated write conflicts, rerun the same request; do not ask the user to paste values. Under the folder sandbox (Accept Edits / Approve for me), Claude's macOS sandbox permits the loopback access plugin CLI commands need; Linux and other provider sandboxes may still require escalation approval.

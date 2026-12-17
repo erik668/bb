@@ -68,6 +68,7 @@ export {
   THREAD_DELTA_NOTIFICATION_METHOD,
   bridgeCapabilitiesSchema,
   bridgeGrammarVersionsSchema,
+  bridgeMcpServerSchema,
   bridgeSteerModeSchema,
   deltaBackgroundTaskShapeSchema,
   deltaDelegationShapeSchema,
@@ -124,6 +125,7 @@ export {
 } from "@bb/provider-bridge-protocol";
 export type {
   BridgeCapabilities,
+  BridgeMcpServer,
   BridgeExecutionOptions,
   BridgeGrammarVersions,
   BridgeSteerMode,
@@ -290,6 +292,28 @@ export { killPortableProcess as experimental_killPortableProcess } from "@bb/pro
  */
 export { serializeJsonRpcLine as experimental_serializeJsonRpcLine } from "@bb/provider-bridge-protocol/bridge-kit";
 
+/**
+ * Turns an MCP server's elicitation request into a pending interaction
+ * payload, and the user's response into the MCP result: form fields with
+ * their constraints, an HTTP(S) URL to open, or a request bb cannot show,
+ * which the user can only decline or cancel. Plugin apps render the payload
+ * with the component registry's `mcp-elicitation-form`. Experimental: see
+ * docs/api_to_audit.md.
+ */
+export {
+  buildMcpElicitationResult as experimental_buildMcpElicitationResult,
+  mcpElicitationResponseSchema as experimental_mcpElicitationResponseSchema,
+  mcpElicitationSchema as experimental_mcpElicitationSchema,
+  normalizeMcpElicitation as experimental_normalizeMcpElicitation,
+} from "./internal/mcp-elicitation.js";
+export type {
+  McpElicitation,
+  McpElicitationRequest,
+  McpElicitationResponse,
+  McpElicitationResult,
+  McpFormContent,
+} from "./internal/mcp-elicitation.js";
+
 // ---------------------------------------------------------------------------
 // 4. The domain vocabulary the protocol's payloads reference
 // ---------------------------------------------------------------------------
@@ -297,6 +321,7 @@ export { serializeJsonRpcLine as experimental_serializeJsonRpcLine } from "@bb/p
 export {
   HIGH_REASONING_EFFORT,
   LOCAL_BASH_TASK_TYPE,
+  LOCAL_SCRIPT_TASK_TYPE,
   LOCAL_WORKFLOW_TASK_TYPE,
   LOW_REASONING_EFFORT,
   MAX_REASONING_EFFORT,

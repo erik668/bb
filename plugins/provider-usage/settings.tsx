@@ -4,6 +4,7 @@ import {
   experimental_ProviderIcon as ProviderIcon,
 } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { Icon } from "@/components/ui/icon";
 import {
   DropdownMenu,
@@ -18,6 +19,9 @@ import {
   hasReportedUsage,
   offlineUsageMessage,
   UsageFeedback,
+  currentUsageWindows,
+  emptyWindowsMessage,
+  refreshErrorNotice,
   usageFeedbackMessages,
 } from "./usage-feedback.js";
 import {
@@ -222,7 +226,9 @@ function ProviderUsageBlock({
     accountLabel ?? (usage?.status === "ok" ? usage.accountEmail : null);
   const headingId = useId();
   const showsUsageWindows =
-    !isError && usage?.status === "ok" && usage.windows.length > 0;
+    !isError &&
+    usage?.status === "ok" &&
+    currentUsageWindows(usage.windows).length > 0;
 
   return (
     <section
@@ -252,7 +258,7 @@ function ProviderUsageBlock({
             ) : null}
             {refreshError ? (
               <p className="text-xs text-muted-foreground">
-                {refreshError} Showing last update.
+                {refreshErrorNotice(refreshError, showsUsageWindows)}
               </p>
             ) : null}
             {!showsUsageWindows ? (
@@ -339,21 +345,23 @@ function ProviderUsageBody({
     );
   }
   switch (usage.status) {
-    case "ok":
-      if (usage.windows.length === 0) {
+    case "ok": {
+      const windows = currentUsageWindows(usage.windows);
+      if (windows.length === 0) {
         return (
           <p className="text-xs text-muted-foreground">
-            No usage limits reported for this plan.
+            {emptyWindowsMessage(usage.windows)}
           </p>
         );
       }
       return (
         <div className="space-y-3.5">
-          {usage.windows.map((window) => (
+          {windows.map((window) => (
             <UsageWindowRow key={window.label} window={window} />
           ))}
         </div>
       );
+    }
     case "not_installed":
       return (
         <p className="text-xs text-muted-foreground">
@@ -455,9 +463,11 @@ export function UsageSettingsContent({
                 loading ? "Reloading usage data" : "Reload usage data"
               }
             >
-              <Icon
-                name="RotateCcw"
-                className={cn("size-3.5", loading && "animate-spin")}
+              <ActivityMotion
+                motion="spin"
+                active={loading}
+                icon="RotateCcw"
+                iconClassName="size-3.5"
               />
             </Button>
           </div>

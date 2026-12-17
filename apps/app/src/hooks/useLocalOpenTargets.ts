@@ -204,7 +204,6 @@ function useOpenTargetResolution(
   };
 }
 
-/** Returns a Finder reveal handler when the context is local and Finder is available. */
 export function getRevealInFinderHandler({
   fileOpenTargets,
   openContext,

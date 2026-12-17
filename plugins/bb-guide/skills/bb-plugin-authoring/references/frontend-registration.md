@@ -75,7 +75,11 @@ export default definePluginApp((app) => {
     component: IssuePanel,
     run: async ({ threadId, panel }) => {
       panel.openTab({
-        tab: { id: "issue", context: { kind: "thread" }, availability: "action" },
+        tab: {
+          id: "issue",
+          context: { kind: "thread" },
+          availability: "action",
+        },
         title: `Issue for ${threadId}`,
       });
     },
@@ -188,7 +192,7 @@ export default definePluginApp((app) => {
 ### A button in the thread header
 
 A thread action with `placement: "header"` is a button in the open thread's
-header after the workspace's Open button: `icon` and `label`, `detail` as its
+header after the folder's Open button: `icon` and `label`, `detail` as its
 tooltip, red for `variant: "destructive"`; several share a split button. On
 phones and narrow split panes it folds into the thread menu, at the top. It
 never appears in other menus, the quick-action picker, or
@@ -198,9 +202,18 @@ not apply. Header buttons do not show `choices`. bb's Git plugin registers
 Commit this way.
 
 ```tsx
-app.slots.experimental_threadAction({ id: "deploy", title: "Deploy", icon: "Rocket", group: "deploy", placement: "header",
+app.slots.experimental_threadAction({
+  id: "deploy",
+  title: "Deploy",
+  icon: "Rocket",
+  group: "deploy",
+  placement: "header",
   useData: ({ threadIds }) => useDeployable(threadIds),
-  item: ({ thread, data }) => data.has(thread.id) ? { label: "Deploy", icon: "Rocket", run: () => openDeploy(thread.id) } : null });
+  item: ({ thread, data }) =>
+    data.has(thread.id)
+      ? { label: "Deploy", icon: "Rocket", run: () => openDeploy(thread.id) }
+      : null,
+});
 ```
 
 `app.slots.experimental_threadHeaderAction` is retired: existing callers keep
@@ -214,14 +227,29 @@ own rows and sections are registrations of the same `{ id, group, order?,
 component }` shape, drawn with the SDK's Info components (frontend-components.md).
 
 ```tsx
-app.slots.experimental_threadInfoSection({ id: "automations", group: SECTION_GROUPS.related, order: 0, component: Automations });
+app.slots.experimental_threadInfoSection({
+  id: "automations",
+  group: SECTION_GROUPS.related,
+  order: 0,
+  component: Automations,
+});
 function Automations({ threadId }: ExperimentalThreadInfoProps) {
   const items = useItems(threadId);
   if (items.length === 0) return null;
   return (
     <InfoSection label="Automations" count={items.length}>
-      <InfoList items={items} getKey={(item) => item.id} limit={3}
-        renderItem={(item) => <InfoListRow leading={<Glyph />} name={item.name} onSelect={() => openAutomation(item.id)} />} />
+      <InfoList
+        items={items}
+        getKey={(item) => item.id}
+        limit={3}
+        renderItem={(item) => (
+          <InfoListRow
+            leading={<Glyph />}
+            name={item.name}
+            onSelect={() => openAutomation(item.id)}
+          />
+        )}
+      />
     </InfoSection>
   );
 }
@@ -229,9 +257,17 @@ function Automations({ threadId }: ExperimentalThreadInfoProps) {
 
 Components receive `{ threadId, projectId, environment }` and mount once per
 visible thread; `environment` is `{ id }` taken from the thread, null only when
-the thread has no environment. Read state the way bb's rows do:
+the thread has no environment. A thread whose agent runs on the bb server has
+none and works in the environments it made: read their ids from
+`experimental_useThread(threadId).thread.workEnvironmentIds` (ready ones first,
+then the newest) and each one with `experimental_useEnvironment(id)`. Read
+state the way bb's rows do:
 `experimental_useThread(threadId)`, `experimental_useEnvironment(environment.id)`
-(the environment plus bb's `label` and its machine `host`) and
+(the environment plus bb's `label`, its `workspaceTag` such as
+`bee:app/bb/fix-login`, its `unavailableLabel` such as "Paused" or "Offline",
+null when it can be used, and its machine `host`; bb refuses a read from
+a machine that is paused or offline rather than resuming it, so show
+`unavailableLabel` instead of asking) and
 `experimental_useThreadStorageFiles(threadId, { enabled })` (`enabled: false`
 pauses it while hidden); all three share bb's caches and
 return `{ status, ... }` with `loading`/`ready`/`notFound` or `error`. Return
@@ -249,18 +285,20 @@ component); register it in a thread tab of your own to show the same rows.
 ### Context beside a thread's composer
 
 `app.slots.experimental_threadContextSegment({ id, title, group, order?, summary, action?, details?, useVisible? })`
-adds a segment to the context row above an open thread's composer; bb's parent
-thread and the Git plugin's changed files use it too. `group`/`order` sort as for Info rows; bb's
-groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`, and any other string
-sorts in place (GitHub PR Status uses `"2_pullRequest"`). Each component mounts
+adds a segment to the context row above an open thread's composer, in every
+pane. To show the same thing in the thread context card, register an
+`experimental_threadContextItem` with these components as its `banner` part
+and a `card` part instead; bb's parent thread, the Git plugin's changed files
+and GitHub PR Status do (frontend-thread-context-card.md). `group`/`order` sort as for Info rows; bb's
+groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`, the same values as
+`experimental_THREAD_INFO_ROW_GROUPS`, and any other string sorts in place. Each component mounts
 in its own crash boundary: `summary` in the row, `action` at its end, `details`
-below it. Props carry `threadId`, `projectId`, `environment` (null without a
-usable environment), the visible `segments` as `{ key, pluginId }` in row
+below it. Props carry `threadId`, `projectId`, `environment` (the thread's, null only
+without one or in an embedded `ThreadChat`; check git yourself), the visible `segments` as `{ key, pluginId }` in row
 order (`key` is `<pluginId>/<id>`; bb's own use `bb--core`), `isExpanded`/
 `onToggle` (one segment is expanded at a time) and `toggleRef`/`collapseRef`
 (bb moves focus between them). `useVisible(input)` false leaves it out. Focus
-handoff, related-thread data, and hiding while the pane shows the context card
-(`experimental_useThreadContextKind()`): frontend-thread-context-card.md.
+handoff, related-thread data, and the card: frontend-thread-context-card.md.
 
 ### An action in every thread menu
 

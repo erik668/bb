@@ -434,6 +434,15 @@ const corePluginSdkAppBinding = {
       });
     }
 
+    function checkHookAlias(specifier, name) {
+      if (!/^experimental_use[A-Z]/u.test(name)) return;
+      if (/^use[A-Z]/u.test(specifier.local.name)) return;
+      context.report({
+        node: specifier,
+        message: `Import ${name} as use${name.slice("experimental_use".length)}. React Compiler treats only use-prefixed names as hooks, so app source that calls ${name} by its own name gets the call memoized and skipped on re-renders.`,
+      });
+    }
+
     function reportWholeModule(node) {
       context.report({
         node,
@@ -450,12 +459,12 @@ const corePluginSdkAppBinding = {
           if (specifier.type !== "ImportSpecifier") {
             reportWholeModule(specifier);
           } else if (specifier.importKind !== "type") {
-            checkName(
-              specifier,
+            const name =
               specifier.imported.type === "Identifier"
                 ? specifier.imported.name
-                : specifier.imported.value,
-            );
+                : specifier.imported.value;
+            checkName(specifier, name);
+            checkHookAlias(specifier, name);
           }
         }
       },
@@ -571,6 +580,51 @@ const noRawResizeObserver = {
   },
 };
 
+const rawActivityAnimationClasses = new Set([
+  "animate-bounce",
+  "animate-indeterminate-progress",
+  "animate-ping",
+  "animate-pulse",
+  "animate-shine",
+  "animate-shine-icon",
+  "animate-spin",
+]);
+const rawActivityAnimationMessage = (token) =>
+  `Animate activity with ActivityMotion or useActivityMotion from @bb/shared-ui/activity-motion (@/components/ui/activity-motion in plugins) instead of "${token}". It runs the motion on the compositor and pauses it off screen and in hidden windows; a raw animation class redraws the page every frame for as long as it is mounted.`;
+
+function rawActivityAnimationToken(text) {
+  for (const token of text.split(/\s+/)) {
+    const utility = token.slice(token.lastIndexOf(":") + 1).replace(/^!/, "");
+    if (
+      rawActivityAnimationClasses.has(utility) ||
+      utility.startsWith("bb-motion-")
+    ) {
+      return token;
+    }
+  }
+  return null;
+}
+
+const noRawActivityAnimation = {
+  create(context) {
+    const check = (node, text) => {
+      if (typeof text !== "string") return;
+      const token = rawActivityAnimationToken(text);
+      if (token !== null) {
+        context.report({ node, message: rawActivityAnimationMessage(token) });
+      }
+    };
+    return {
+      Literal(node) {
+        check(node, node.value);
+      },
+      TemplateElement(node) {
+        check(node, node.value.cooked ?? node.value.raw);
+      },
+    };
+  },
+};
+
 const imeSensitiveKeys = new Set(["Enter", "Escape"]);
 const imeSafeKeyMessage = (key) =>
   `Match ${key} with isNonImeKey(event, "${key}") from @bb/shared-ui/lib/ime-keyboard (@/lib/ime-keyboard in plugins). A raw key check fires on the keystroke that confirms or cancels Chinese, Japanese, or Korean input-method composition; Safari reports that keystroke with isComposing false and keyCode 229.`;
@@ -625,6 +679,7 @@ export const rules = {
   "no-comments": noComments,
   "no-native-title-on-button": noNativeTitleOnButton,
   "no-native-title-with-aria-label": noNativeTitleWithAriaLabel,
+  "no-raw-activity-animation": noRawActivityAnimation,
   "no-raw-child-process": noRawChildProcess,
   "no-raw-resize-observer": noRawResizeObserver,
 };

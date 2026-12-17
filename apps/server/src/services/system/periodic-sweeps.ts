@@ -43,6 +43,7 @@ import {
   listArchivedThreadsPendingTeardown,
   listDeferredLegacyTables,
   migrateNextCompletedEventItemOutput,
+  migrateNextFileChangeDiffOutput,
   migrateNextLegacyImageGenerationOutput,
   listDeletedThreadsAwaitingPurge,
   listProvisioningEnvironmentIds,
@@ -54,6 +55,7 @@ import {
   shouldRunIncrementalVacuum,
   DEFAULT_COMPLETED_EVENT_OUTPUT_MIGRATION_SCAN_LIMIT,
   DEFAULT_LEGACY_IMAGE_GENERATION_MIGRATION_SCAN_LIMIT,
+  DEFAULT_FILE_CHANGE_DIFF_MIGRATION_SCAN_LIMIT,
 } from "@bb/db";
 import type {
   AppDeps,
@@ -469,6 +471,13 @@ async function runThreadOrphanCleanupSweeps(
   now: number,
 ): Promise<void> {
   await threadProvisioningSweep(deps).run(deps, now);
+  await runThreadTeardownSweeps(deps, now);
+}
+
+async function runThreadTeardownSweeps(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  now: number,
+): Promise<void> {
   await archivedThreadTeardownSweep(deps, now).run(deps, now);
   await deletedThreadFinalizationSweep(deps).run(deps, now);
 }
@@ -488,14 +497,41 @@ async function runMachineAuthPruneSweep(
 }
 
 type CompletedEventOutputMigrationTarget =
-  (typeof RETAINED_EVENT_OUTPUT_TARGETS)[number] | "legacy-image-generation";
+  | (typeof RETAINED_EVENT_OUTPUT_TARGETS)[number]
+  | "legacy-image-generation"
+  | "file-change-diffs";
 
 function completedEventOutputMigrationKey(
   target: CompletedEventOutputMigrationTarget,
 ): string {
-  return target === "legacy-image-generation"
+  return typeof target === "string"
     ? target
     : `${target.itemKind}.${target.outputPath}`;
+}
+
+function migrateNextCompletedEventOutputTarget(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  target: CompletedEventOutputMigrationTarget,
+  now: number,
+) {
+  switch (target) {
+    case "legacy-image-generation":
+      return migrateNextLegacyImageGenerationOutput(deps.db, {
+        limit: DEFAULT_LEGACY_IMAGE_GENERATION_MIGRATION_SCAN_LIMIT,
+        migratedAt: now,
+      });
+    case "file-change-diffs":
+      return migrateNextFileChangeDiffOutput(deps.db, {
+        limit: DEFAULT_FILE_CHANGE_DIFF_MIGRATION_SCAN_LIMIT,
+        migratedAt: now,
+      });
+    default:
+      return migrateNextCompletedEventItemOutput(deps.db, {
+        ...target,
+        limit: DEFAULT_COMPLETED_EVENT_OUTPUT_MIGRATION_SCAN_LIMIT,
+        migratedAt: now,
+      });
+  }
 }
 
 function completedEventOutputMigrationSweep(
@@ -505,6 +541,7 @@ function completedEventOutputMigrationSweep(
   const targets: CompletedEventOutputMigrationTarget[] = [
     ...RETAINED_EVENT_OUTPUT_TARGETS,
     "legacy-image-generation",
+    "file-change-diffs",
   ];
   const advancesPerTarget = Math.ceil(
     COMPLETED_EVENT_OUTPUT_MIGRATION_MAX_ADVANCES_PER_SWEEP / targets.length,
@@ -520,17 +557,7 @@ function completedEventOutputMigrationSweep(
         for (let advance = 0; advance < advancesPerTarget; advance += 1) {
           const result = runEventLoopWorkSync(
             "sweep:completed-event-output-migration:advance",
-            () =>
-              target === "legacy-image-generation"
-                ? migrateNextLegacyImageGenerationOutput(deps.db, {
-                    limit: DEFAULT_LEGACY_IMAGE_GENERATION_MIGRATION_SCAN_LIMIT,
-                    migratedAt: now,
-                  })
-                : migrateNextCompletedEventItemOutput(deps.db, {
-                    ...target,
-                    limit: DEFAULT_COMPLETED_EVENT_OUTPUT_MIGRATION_SCAN_LIMIT,
-                    migratedAt: now,
-                  }),
+            () => migrateNextCompletedEventOutputTarget(deps, target, now),
           );
           if (result.action === "migrated") {
             if (!result.threadId) {
@@ -904,8 +931,11 @@ export async function runStartupRecoverySweep(
   await runStartupRecoveryStep(deps, "environment-provisioning", () =>
     runEnvironmentProvisioningSweep(deps),
   );
-  await runStartupRecoveryStep(deps, "thread-orphan-cleanup", () =>
-    runThreadOrphanCleanupSweeps(deps, Date.now()),
+  void runStartupRecoveryStep(deps, "thread-provisioning", () =>
+    threadProvisioningSweep(deps).run(deps, Date.now()),
+  );
+  await runStartupRecoveryStep(deps, "thread-teardown", () =>
+    runThreadTeardownSweeps(deps, Date.now()),
   );
   await runStartupRecoveryStep(deps, "environment-provider-lifecycle", () =>
     sweepProviderLifecycles(deps),

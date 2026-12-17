@@ -543,6 +543,7 @@ describe("pending interaction lifecycle", () => {
         lifecycleDedupers: harness.deps.lifecycleDedupers,
         logger,
         machineAuth: harness.deps.machineAuth,
+        threadTokens: harness.deps.threadTokens,
         providerRegistry: harness.deps.providerRegistry,
         aiServices: harness.deps.aiServices,
         pluginHostArtifacts: harness.deps.pluginHostArtifacts,
@@ -1964,13 +1965,13 @@ describe("pending interaction lifecycle", () => {
       const thread = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
       });
 
       const request = {
         threadId: thread.id,
         turnId: "turn-plugin-request",
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
         providerThreadId: "provider-thread-plugin-request",
         providerRequestId: "request-plugin-request",
         payload: {

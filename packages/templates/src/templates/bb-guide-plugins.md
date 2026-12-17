@@ -60,7 +60,11 @@ under `<bb-data-dir>/plugins/<id>/` (SQLite database, secrets, logs).
                                  admits; settings, secrets, schedules, and
                                  data are kept
   bb plugin list                 Status, services, schedules, handler timings,
-                                 and contributed CLI commands. `bb status`
+                                 contributed CLI commands, and `offered by`:
+                                 the source that keeps the plugin at its
+                                 release (bb for builtin and official store
+                                 plugins) and whether it installed the plugin
+                                 automatically or you did. `bb status`
                                  also names enabled plugins that are
                                  incompatible, failed, or missing
   bb plugin source <id> [--json] Requested and resolved source, subdirectory,
@@ -95,8 +99,9 @@ under `<bb-data-dir>/plugins/<id>/` (SQLite database, secrets, logs).
                                  replaces it
   bb plugin remove <id>          Uninstall and delete the plugin's settings,
                                  secrets, stored files, and schedules (local
-                                 path sources stay on disk; builtin removals
-                                 are remembered)
+                                 path sources stay on disk). bb remembers the
+                                 removal and does not install the plugin
+                                 automatically again until you install it
   bb plugin prune [--dry-run]    Delete cached git:/npm: plugin versions no
                                  installed plugin uses (left by earlier bb
                                  releases, rolled-back updates, or
@@ -173,6 +178,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
 - Concurrency limit (builtin): caps running threads overall and per host.
   `bb concurrency-limit status|global|host`; see the `concurrency-limit`
   skill.
+- Provider usage (builtin): shows provider usage limits for each machine and
+  Account Pooler pool in a sidebar footer panel; see the `provider-usage`
+  skill.
 - Provider retry (builtin): queues an automatic retry after provider
   overloads, server or connection errors, and subscription-window limits.
   `bb provider-retry status|explain|retry|cancel`; see the `provider-retry`
@@ -189,7 +197,7 @@ Each bundled plugin documents its commands and behavior in its own skill.
   to the agent; see the `secrets` skill.
 - Inline previews (builtin): shows an HTML page inline in a reply, from a
   fenced `inline-vis` code block or a `::inline-vis{file="demo.html"}`
-  workspace or thread-storage file; see the `inline-vis` skill.
+  folder or thread-storage file; see the `inline-vis` skill.
 - MCP server (builtin, disabled by default): `bb plugin enable bb--mcp` lets
   ChatGPT, Claude, or another MCP client control this bb; an approved app can
   run any `bb` command. `bb mcp status|clients|revoke`; see the `mcp` skill.
@@ -309,7 +317,7 @@ catalog resolution. Before installing from bb-community or a third-party
 marketplace, bb shows the marketplace, the entry's author, and the true source,
 including the exact release tag and commit a range lands on. `--yes` skips the prompt, not the
 resolution, and the install is refused if the listing or resolved commit
-changes after confirmation. Settings → Plugin marketplaces manages the same
+changes after confirmation. Settings → Marketplaces manages the same
 list. To publish a marketplace, see the bb-plugin-authoring skill.
 
 Updates and pinning
@@ -331,7 +339,7 @@ updates. Change a pinned git:/npm: source with `bb plugin remove` (which
 deletes settings, secrets, stored files, and schedules) and a fresh install. Edit a local
 path plugin in place and `bb plugin reload <id>`, or move it with
 `bb plugin install path:<new dir>`; both keep its configuration. Before bb
-deletes a thread's storage folder or removes a bb-managed workspace (such as
+deletes a thread's storage folder or removes a bb-managed folder (such as
 a worktree), it copies any path plugin installed from inside it to
 <dataDir>/plugins/<id>/preserved-source and moves the plugin there, keeping
 its configuration. Such a plugin carries a `sourceNotice` that says so;

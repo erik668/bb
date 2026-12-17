@@ -23,6 +23,8 @@ export function createDesktopLogger(args: {
   let reportedWriteFailure = false;
 
   function writeStderr(message: string): void {
+    const stderr = process.stderr;
+    if (!stderr.writable) return;
     try {
       writeSync(process.stderr.fd, `${message}\n`);
     } catch {}

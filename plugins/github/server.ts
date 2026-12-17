@@ -733,6 +733,7 @@ export default async function plugin(bb: BbPluginApi) {
        PRIMARY KEY (repo, kind, number)
      )`,
     `ALTER TABLE items ADD COLUMN assignees TEXT NOT NULL DEFAULT '[]'`,
+    `CREATE INDEX items_kind_state_updated_number ON items (kind, state, updated_at, number)`,
   ]);
 
   function parseStringArray(raw: unknown): string[] {
@@ -765,6 +766,7 @@ export default async function plugin(bb: BbPluginApi) {
     query?: string;
     state?: "open" | "closed";
     assignee?: string;
+    limit?: number;
   }): CachedItem[] {
     const clauses: string[] = [];
     const params: unknown[] = [];
@@ -794,8 +796,12 @@ export default async function plugin(bb: BbPluginApi) {
       params.push(like, like, like);
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = options.limit === undefined ? "" : "LIMIT ?";
+    if (options.limit !== undefined) params.push(options.limit);
     const rows = db
-      .prepare(`SELECT * FROM items ${where} ORDER BY updated_at DESC`)
+      .prepare(
+        `SELECT * FROM items ${where} ORDER BY updated_at DESC, number DESC ${limit}`,
+      )
       .all(...params) as Record<string, unknown>[];
     return rows.map(rowToItem);
   }
@@ -1486,29 +1492,33 @@ export default async function plugin(bb: BbPluginApi) {
       let environmentId: string | null = null;
       try {
         const thread = await bb.sdk.threads.get({ threadId });
-        if (thread?.environmentId) {
-          environmentId = thread.environmentId;
+        environmentId = thread.environmentId;
+        const candidates =
+          environmentId === null ? thread.workEnvironmentIds : [environmentId];
+        if (candidates.length > 0) {
           const rows = await bb.sdk.plugins.callRpc({
             pluginId: "bb--github-pr-status",
             method: "pullRequests",
-            input: { keys: [thread.environmentId] },
+            input: { keys: [...candidates] },
             outputSchema: environmentPullRequestUrlsSchema,
           });
-          const result = rows[thread.environmentId];
-          const url =
-            result?.outcome === "available" ? result.pullRequest.url : null;
-          const match =
-            typeof url === "string"
-              ? url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/)
-              : null;
-          if (match !== null) {
-            return {
-              pull: {
-                repo: match[1],
-                number: Number(match[2]),
-                environmentId,
-              },
-            };
+          for (const candidate of candidates) {
+            const result = rows[candidate];
+            const url =
+              result?.outcome === "available" ? result.pullRequest.url : null;
+            const match =
+              typeof url === "string"
+                ? url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/)
+                : null;
+            if (match !== null) {
+              return {
+                pull: {
+                  repo: match[1],
+                  number: Number(match[2]),
+                  environmentId: candidate,
+                },
+              };
+            }
           }
         }
       } catch {}
@@ -1577,13 +1587,13 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   function mentionItems(kind: "issue" | "pr", query: string) {
-    return listCachedItems({ kind, query, state: "open" })
-      .slice(0, 8)
-      .map((item) => ({
+    return listCachedItems({ kind, query, state: "open", limit: 8 }).map(
+      (item) => ({
         id: `${item.repo}#${item.number}`,
         title: `#${item.number} ${item.title}`,
         subtitle: item.repo,
-      }));
+      }),
+    );
   }
 
   function parseMentionId(itemId: string): { repo: string; number: number } {
@@ -1592,65 +1602,64 @@ export default async function plugin(bb: BbPluginApi) {
     return { repo: match[1], number: Number(match[2]) };
   }
 
+  function formatMentionContext(
+    kind: "issue" | "pr",
+    repo: string,
+    number: number,
+    fields: {
+      title: string;
+      state: string;
+      author: string;
+      url: string;
+      body: string;
+    },
+  ): { context: string } {
+    const noun = kind === "pr" ? "pull request" : "issue";
+    const subcommand = kind === "pr" ? "pr" : "issue";
+    return {
+      context: [
+        `# GitHub ${noun} ${repo}#${number}: ${fields.title}`,
+        "",
+        `State: ${fields.state} · Author: ${fields.author}`,
+        `URL: ${fields.url}`,
+        "",
+        fields.body.length > 0 ? fields.body : "(no description)",
+        "",
+        `For full comments/diff run: gh ${subcommand} view ${number} -R ${repo} --comments`,
+      ].join("\n"),
+    };
+  }
+
   async function mentionContext(
     kind: "issue" | "pr",
     itemId: string,
   ): Promise<{ context: string }> {
     const { repo, number } = parseMentionId(itemId);
-    const noun = kind === "pr" ? "pull request" : "issue";
-    try {
-      const raw = await gh(
-        kind === "pr"
-          ? [
-              "pr",
-              "view",
-              String(number),
-              "-R",
-              repo,
-              "--json",
-              "number,title,body,state,author,url",
-            ]
-          : [
-              "issue",
-              "view",
-              String(number),
-              "-R",
-              repo,
-              "--json",
-              "number,title,body,state,author,url",
-            ],
-        15_000,
-      );
-      const detail = JSON.parse(raw) as GhListEntry;
-      return {
-        context: [
-          `# GitHub ${noun} ${repo}#${number}: ${String(detail.title ?? "")}`,
-          "",
-          `State: ${String(detail.state ?? "")} · Author: ${String(detail.author?.login ?? "")}`,
-          `URL: ${String(detail.url ?? "")}`,
-          "",
-          typeof detail.body === "string" && detail.body.length > 0
-            ? detail.body
-            : "(no description)",
-          "",
-          `For full comments/diff run: gh ${kind === "pr" ? "pr" : "issue"} view ${number} -R ${repo} --comments`,
-        ].join("\n"),
-      };
-    } catch (error) {
-      const cached = getCachedItem(kind, repo, number);
-      if (cached === null)
-        throw error instanceof Error ? error : new Error(String(error));
-      return {
-        context: [
-          `# GitHub ${noun} ${repo}#${number}: ${cached.title}`,
-          "",
-          `State: ${cached.state} · Author: ${cached.author}`,
-          `URL: ${cached.url}`,
-          "",
-          cached.body.length > 0 ? cached.body : "(no description)",
-        ].join("\n"),
-      };
+    const cached = getCachedItem(kind, repo, number);
+    if (cached !== null) {
+      return formatMentionContext(kind, repo, number, cached);
     }
+    const subcommand = kind === "pr" ? "pr" : "issue";
+    const raw = await gh(
+      [
+        subcommand,
+        "view",
+        String(number),
+        "-R",
+        repo,
+        "--json",
+        "number,title,body,state,author,url",
+      ],
+      15_000,
+    );
+    const detail = JSON.parse(raw) as GhListEntry;
+    return formatMentionContext(kind, repo, number, {
+      title: String(detail.title ?? ""),
+      state: String(detail.state ?? ""),
+      author: String(detail.author?.login ?? ""),
+      url: String(detail.url ?? ""),
+      body: typeof detail.body === "string" ? detail.body : "",
+    });
   }
 
   bb.ui.registerMentionProvider({

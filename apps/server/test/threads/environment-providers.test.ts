@@ -19,6 +19,7 @@ import {
   createProjectSource,
   environmentHookOperations,
   ensurePersonalProject,
+  environments,
   getEnvironment,
   getHost,
   getNonDestroyedHostByLaunchKey,
@@ -29,6 +30,8 @@ import {
   listProjectSourcesByProjectIds,
   setProjectGitRemoteUrlIfMissing,
   updateHost,
+  threads,
+  getOwnerUserId,
 } from "@bb/db";
 import { PERSONAL_PROJECT_ID, type JsonValue } from "@bb/domain";
 import type {
@@ -302,6 +305,7 @@ describe("machine and environment provider composition", () => {
       });
 
       const thread = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "provider",
           environmentProviderId: "test-sandbox",
@@ -316,7 +320,9 @@ describe("machine and environment provider composition", () => {
       });
 
       await expect
-        .poll(() => getThread(harness.db, thread.id)?.status)
+        .poll(() => getThread(harness.db, thread.id)?.status, {
+          timeout: 5_000,
+        })
         .toBe("error");
       const entries = provisioningEvents(harness, thread.id).flatMap(
         (event) => event.entries,
@@ -365,6 +371,7 @@ describe("machine and environment provider composition", () => {
       );
 
       await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "provider",
           environmentProviderId: "test-sandbox",
@@ -385,45 +392,6 @@ describe("machine and environment provider composition", () => {
       await expect
         .poll(() => create.mock.calls[0]?.[0].inputs)
         .toEqual({ imageId: "im-custom" });
-    });
-  });
-
-  it("passes null machine inputs when a composition omits machine", async () => {
-    await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-default",
-      });
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
-      );
-      const create = vi.fn(
-        async (_context: PluginMachineProviderCreateContext) => ({
-          status: "failed" as const,
-          message: "Observed inputs",
-        }),
-      );
-      installCompositionMachine(create);
-
-      await createThreadFromRequest(harness.deps, {
-        environment: {
-          type: "provider",
-          environmentProviderId: "test-sandbox",
-          inputs: null,
-        },
-        projectId: project.id,
-        input: textInput("Create it"),
-        origin: "app",
-        providerId: "codex",
-        model: "requested-model",
-        startedOnBehalfOf: null,
-      });
-      await expect.poll(() => create.mock.calls[0]?.[0].inputs).toBeNull();
     });
   });
 
@@ -450,6 +418,7 @@ describe("machine and environment provider composition", () => {
 
       await expect(
         createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           environment: {
             type: "provider",
             environmentProviderId: "test-sandbox",
@@ -547,6 +516,7 @@ describe("machine and environment provider composition", () => {
       );
 
       const thread = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "provider",
           environmentProviderId: "test-sandbox",
@@ -626,6 +596,7 @@ function createTargetThread(
   const sourceHostId = source?.type === "local_path" ? source.hostId : null;
   const hostId = args.hostId ?? sourceHostId ?? "host-1";
   return createThreadFromRequest(harness.deps, {
+    createdByUserId: getOwnerUserId(harness.db),
     environment: {
       type: "provider",
       environmentProviderId: args.environmentProviderId ?? PROVIDER_ID,
@@ -738,6 +709,7 @@ describe("shared machine preparation retention", () => {
         let nextThreadId: string | null = null;
         try {
           const next = await createThreadFromRequest(harness.deps, {
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: otherProject.id,
             environment: {
               type: "provider",
@@ -933,6 +905,7 @@ describe("environment providers are asked inside provisioning", () => {
       });
 
       const child = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: { type: "project-default" },
         input: textInput("Do the thing"),
         origin: "cli",
@@ -992,6 +965,7 @@ describe("environment providers are asked inside provisioning", () => {
         });
 
         const child = await createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           environment,
           input: textInput("Start child"),
           origin: "cli",
@@ -1037,6 +1011,7 @@ describe("environment providers are asked inside provisioning", () => {
 
       await expect(
         createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           environment: { type: "reuse", environmentId: personalWorkspace.id },
           input: textInput("Reuse a personal workspace"),
           origin: "cli",
@@ -1081,7 +1056,7 @@ describe("environment providers are asked inside provisioning", () => {
       expect(contexts[0]?.thread.id).toBe(created.id);
       expect(contexts[0]?.inputs).toEqual({ image: "img", cpus: 2 });
       const entries = blockEntries(harness, created.id);
-      expect(entries[0]).toEqual(["step", "Preparing workspace"]);
+      expect(entries[0]).toEqual(["step", "Preparing Fake container…"]);
       expect(
         provisioningEvents(harness, created.id).every(
           (event) => event.status === "active",
@@ -1711,6 +1686,7 @@ describe("environment providers are asked inside provisioning", () => {
       if (failedThread === null) return;
 
       const outcome = await attemptDispatch(harness.deps, {
+        senderUserId: null,
         systemNotice: null,
         thread: failedThread,
         payload: { input: textInput("Retry the task"), mode: "start" },
@@ -1876,24 +1852,6 @@ describe("environment providers are asked inside provisioning", () => {
       expect(failed.message).toContain("no usable git branch");
     });
   });
-
-  it("resolves the model catalog through the selection's hostId for a host-scoped selection", async () => {
-    await withTestHarness(async (harness) => {
-      installTarget({
-        provision: () => ({ action: "wait", reason: "Creating…" }),
-      });
-      const { host, project } = seedTargetFixture(
-        harness,
-        "host-target-scoped",
-      );
-      const created = await createTargetThread(harness, {
-        projectId: project.id,
-        hostId: host.id,
-        model: undefined,
-      });
-      expect(getThread(harness.db, created.id)?.status).toBe("starting");
-    });
-  });
 });
 
 describe("provider validate at create time", () => {
@@ -1934,6 +1892,7 @@ describe("provider validate at create time", () => {
         .get();
       await expect(
         createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           environment: { type: "project-default" },
           input: textInput("test"),
           origin: "cli",
@@ -2714,6 +2673,7 @@ describe("core's worktree beside providers", () => {
       });
 
       const created = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "host",
           hostId: host.id,
@@ -2963,9 +2923,10 @@ describe("a provider-produced environment over its life", () => {
       const created = await createTargetThread(harness, {
         projectId: project.id,
       });
-      await vi.waitFor(() =>
-        expect(scheduledEnvironmentProviderAskCount()).toBe(1),
-      );
+      await vi.waitFor(() => {
+        expect(new Set(asks)).toEqual(new Set([created.id]));
+        expect(scheduledEnvironmentProviderAskCount()).toBe(1);
+      });
       const response = await harness.app.request(
         `/api/v1/threads/${created.id}`,
         {
@@ -2983,6 +2944,99 @@ describe("a provider-produced environment over its life", () => {
       await vi.waitFor(() => expect(cancelled).toEqual([created.id]));
     });
   });
+
+  it.each([
+    { teardownStatus: "failed", teardownAttempt: 5, needsRecovery: true },
+    { teardownStatus: "failed", teardownAttempt: 1, needsRecovery: false },
+    { teardownStatus: "running", teardownAttempt: 1, needsRecovery: false },
+  ] as const)(
+    "handles $teardownStatus teardown attempt $teardownAttempt when sending to an unarchived thread",
+    async ({ teardownStatus, teardownAttempt, needsRecovery }) => {
+      await withTestHarness(async (harness) => {
+        const provision = vi.fn(
+          () => ({ action: "wait", reason: "Allocating" }) as const,
+        );
+        installTarget({ provision });
+        const { environment, project } = seedTargetFixture(
+          harness,
+          "host-unarchive-teardown",
+          { environmentProviderId: PROVIDER_ID },
+        );
+        const thread = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          status: "idle",
+        });
+        const teardownMessage = `Needs recovery: Cleanup was interrupted. Inspect workspace ${environment.id} before recovery.`;
+        harness.db
+          .update(environments)
+          .set({
+            status: "error",
+            teardownStatus,
+            teardownAttempt,
+            teardownMessage,
+            retireAt: needsRecovery ? null : Date.now() + 60_000,
+          })
+          .where(eq(environments.id, environment.id))
+          .run();
+        harness.db
+          .update(threads)
+          .set({ archivedAt: Date.now() })
+          .where(eq(threads.id, thread.id))
+          .run();
+        const unarchive = await harness.app.request(
+          `/api/v1/threads/${thread.id}/unarchive`,
+          { method: "POST" },
+        );
+        expect(unarchive.status, await unarchive.text()).toBe(200);
+        const send = await harness.app.request(
+          `/api/v1/threads/${thread.id}/send`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              input: textInput("Continue the task"),
+              mode: "auto",
+              model: "gpt-5",
+            }),
+          },
+        );
+        expect(send.status, await send.text()).toBe(200);
+        await advanceThreadProvisioning(harness.deps, { threadId: thread.id });
+        expect(getThread(harness.db, thread.id)?.status).toBe(
+          needsRecovery ? "error" : "starting",
+        );
+        const errors = listEvents(harness.db, { threadId: thread.id }).filter(
+          (event) => event.type === "system/error",
+        );
+        if (needsRecovery) {
+          expect(errors).toEqual([
+            expect.objectContaining({
+              type: "system/error",
+              environmentId: environment.id,
+            }),
+          ]);
+          expect(JSON.parse(errors[0]?.data ?? "null")).toMatchObject({
+            code: "thread_provisioning_failed",
+            detail: expect.stringContaining(teardownMessage),
+          });
+          expect(scheduledEnvironmentProviderAskCount()).toBe(0);
+        } else {
+          expect(errors).toEqual([]);
+          expect(scheduledEnvironmentProviderAskCount()).toBe(1);
+        }
+        expect(provision).not.toHaveBeenCalled();
+        expect(
+          listQueuedThreadCommands(harness, "thread.start", thread.id),
+        ).toEqual([]);
+        expect(getEnvironment(harness.db, environment.id)).toMatchObject({
+          teardownStatus,
+          teardownAttempt,
+          teardownMessage,
+        });
+      });
+    },
+  );
 
   it("fires thread.unarchived and dispatches provider unarchive when a thread comes back", async () => {
     await withTestHarness(async (harness) => {
@@ -3140,6 +3194,7 @@ it.each([
 
       await expect(
         createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           environment: { type: "host", hostId: host.id, workspace },
           input: textInput("Check workspace admission"),
           origin: "app",

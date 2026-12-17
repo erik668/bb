@@ -485,11 +485,6 @@ const IGNORED_STRING_OPTION = {
   description: "Ignored",
 } as const;
 
-/**
- * Keeps the retired agent write commands as hidden stubs that accept their
- * old flags, so an agent learns why active memory is owner-only instead of
- * seeing an unknown-option error.
- */
 function ownerOnlyCommand(action: "update" | "forget") {
   return cliCommand({
     summary: `Active-memory ${action} is restricted to Settings → Memory`,
@@ -1086,8 +1081,6 @@ export default async function plugin(bb: BbPluginApi) {
        promoted_memory_id TEXT REFERENCES memories(id),
        created_at INTEGER NOT NULL
      );`,
-    // The layout CHECK is built from NATIVE_MEMORY_LAYOUTS so the closed set
-    // has one definition; the ids are our own `as const` literals, never input.
     `CREATE TABLE IF NOT EXISTS native_memory_observations (
        id TEXT PRIMARY KEY,
        project_id TEXT NOT NULL,
@@ -1171,9 +1164,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.events.on("thread.idle", async ({ thread }) => {
-    // Whether an environment has agent-native memory is a fact about the
-    // workspace and host, not about which agent went idle in it — the host
-    // scan answers it, and the bridge backs off when the answer is "none".
     if (!thread.environmentId || !nativeBridge.isEnabled()) return;
     try {
       await nativeBridge.scanEnvironment({

@@ -97,7 +97,7 @@ memory through the CLI.
 ## Limitations
 
 - CLI calls require loopback access to the local server. Claude's macOS
-  workspace sandbox permits this; Linux and other provider sandboxes may
+  folder sandbox permits this; Linux and other provider sandboxes may
   still block it.
 - Retrieval is FTS5 keyword search in this version; embeddings and automatic
   background PR ingestion remain deferred. The bundled `memory-dreaming` skill

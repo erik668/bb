@@ -2,7 +2,10 @@ import { experimental_spawnHostProcess as spawn } from "@get-bb/plugin-sdk/proce
 import {
   query,
   type CanUseTool,
+  type McpHttpServerConfig,
   type McpSdkServerConfigWithInstance,
+  type McpServerStatus,
+  type OnElicitation,
   type Options,
   type Query,
   type Settings,
@@ -34,10 +37,14 @@ export interface SdkSessionOptions {
   allowBypassPermissions: boolean;
   sandbox?: Options["sandbox"];
   hooks?: Options["hooks"];
-  mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
+  mcpServers?: Record<
+    string,
+    McpSdkServerConfigWithInstance | McpHttpServerConfig
+  >;
   allowedTools?: string[];
   disallowedTools?: string[];
   canUseTool?: CanUseTool;
+  onElicitation?: OnElicitation;
   env?: NodeJS.ProcessEnv;
   pathToClaudeCodeExecutable?: Options["pathToClaudeCodeExecutable"];
   plugins?: Options["plugins"];
@@ -191,6 +198,20 @@ export class SdkSession {
     return !this.inputDone;
   }
 
+  async waitForInitialization(): Promise<void> {
+    const query = this.query;
+    if (!query) {
+      throw new Error("Claude SDK input stream is closed");
+    }
+    try {
+      await query.initializationResult();
+    } catch (error) {
+      throw new Error(
+        buildSdkDoneErrorMessage({ error, stderrTail: this.stderrTail }),
+      );
+    }
+  }
+
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
     await this.query?.setPermissionMode(mode);
     this.options.permissionMode = mode;
@@ -204,6 +225,10 @@ export class SdkSession {
 
   async supportedCommands(): Promise<SlashCommand[]> {
     return this.query ? this.query.supportedCommands() : [];
+  }
+
+  async mcpServerStatus(): Promise<McpServerStatus[]> {
+    return this.query ? this.query.mcpServerStatus() : [];
   }
 
   async stopTask(taskId: string): Promise<void> {
@@ -283,6 +308,9 @@ export class SdkSession {
         : {}),
       ...(this.options.canUseTool
         ? { canUseTool: this.options.canUseTool }
+        : {}),
+      ...(this.options.onElicitation
+        ? { onElicitation: this.options.onElicitation }
         : {}),
       ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(this.options.hooks ? { hooks: this.options.hooks } : {}),

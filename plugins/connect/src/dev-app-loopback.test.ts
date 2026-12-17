@@ -15,7 +15,9 @@ describe("resolveDevAppLoopbackUrl", () => {
   it.each([undefined, "", "0", "65536", "1.5", "not-a-port"])(
     "keeps the backend origin when the development port is %s",
     (port) => {
-      expect(resolveDevAppLoopbackUrl("https://sawyer.getbb.app", port)).toBeNull();
+      expect(
+        resolveDevAppLoopbackUrl("https://sawyer.getbb.app", port),
+      ).toBeNull();
     },
   );
 
