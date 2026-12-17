@@ -1,4 +1,3 @@
-import { execFile as nodeExecFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   lstat as nodeLstat,
@@ -8,8 +7,8 @@ import {
 } from "node:fs/promises";
 import { homedir as nodeHomedir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
+import { experimental_execHostFile } from "@get-bb/plugin-sdk/process";
 import {
   nativeMemoryHostContract,
   NATIVE_MEMORY_MAX_FILE_BYTES,
@@ -21,10 +20,8 @@ import {
   type NativeMemorySource,
 } from "./native-memory-contract.js";
 
-/** The layout this scanner implements: Claude Code's on-disk memory tree. */
 const LAYOUT: NativeMemoryLayout = "claude-memory-dir";
 
-const execFile = promisify(nodeExecFile);
 const MAX_DIRECTORY_DEPTH = 4;
 const SETTINGS_MAX_BYTES = 64 * 1024;
 
@@ -340,7 +337,7 @@ export const defaultNativeMemoryHostDependencies: NativeMemoryHostDependencies =
     realpath: nodeRealpath,
     async gitCommonDirectory(workspacePath) {
       try {
-        const { stdout } = await execFile(
+        const { stdout } = await experimental_execHostFile(
           "git",
           [
             "-C",

@@ -331,7 +331,7 @@ function SideChatPanel({ params }: ExperimentalThreadActionTabProps) {
           variant="outline"
           size="sm"
           disabled={isPromoting}
-          onClick={promote}
+          onClick={() => void promote()}
         >
           {isPromoting ? "Promoting…" : "Promote to primary chat"}
         </Button>

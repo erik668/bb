@@ -406,6 +406,7 @@ export default function plugin(bb: BbPluginApi) {
         describe: Object.entries(input.describe ?? {}).map(
           ([name, description]) => `${name}=${description}`,
         ),
+        optional: [],
         writeEnv: input.writeEnv,
         host: input.host,
       });

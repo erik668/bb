@@ -120,6 +120,7 @@ describe("ConversationMessageContent user images", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
     expect(
       screen
